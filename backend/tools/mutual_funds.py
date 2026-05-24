@@ -5,7 +5,10 @@ No API key required.
 """
 
 import requests as req
+import logging
 from langchain_core.tools import tool
+
+logger = logging.getLogger(__name__)
 
 
 def search_mutual_funds(query: str) -> list:
@@ -55,8 +58,9 @@ def get_fund_nav(scheme_code: str) -> dict:
                 "returns": returns,
             }
         return {"status": "error", "message": "Scheme not found"}
-    except Exception as e:
-        return {"status": "error", "message": str(e)}
+    except Exception:
+        logger.exception("Failed to fetch mutual fund NAV data")
+        return {"status": "error", "message": "Unable to fetch fund data at the moment"}
 
 
 def analyze_fund_portfolio(holdings: list) -> dict:
