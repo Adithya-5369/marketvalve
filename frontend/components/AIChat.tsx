@@ -134,6 +134,7 @@ export default function AIChat() {
 
   function renderContent(text: string) {
     const urlRegex = /(https?:\/\/[^\s)]+)/g;
+    const urlTestRegex = /^https?:\/\/[^\s)]+$/;
     const parts = text.split(urlRegex);
     const getSafeHref = (value: string): string | null => {
       try {
@@ -145,7 +146,7 @@ export default function AIChat() {
     };
 
     return parts.map((part, i) => {
-      if (!urlRegex.test(part)) return <span key={i}>{part}</span>;
+      if (!urlTestRegex.test(part)) return <span key={i}>{part}</span>;
       const safeHref = getSafeHref(part);
       return safeHref ? (
         <a
