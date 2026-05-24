@@ -7,6 +7,7 @@ import yfinance as yf
 import ta as ta_lib
 import numpy as np
 import math
+import logging
 from tools.opportunity_radar import (
     fetch_nse_direct_deals, fetch_market_news, detect_signals,
     fetch_corporate_filings, fetch_insider_trades, fetch_quarterly_results,
@@ -16,6 +17,7 @@ from datetime import datetime, timezone, timedelta
 from tools.mutual_funds import search_mutual_funds, get_fund_nav, analyze_fund_portfolio
 
 IST = timezone(timedelta(hours=5, minutes=30))
+logger = logging.getLogger(__name__)
 
 def safe_float(x):
     try:
@@ -479,7 +481,8 @@ async def get_chart_data(ticker: str, period: str = "3mo"):
             "rsi": [safe_float(x) for x in df['RSI_14'].tolist()],
         })
     except Exception as e:
-        return {"error": str(e)}
+        logger.exception("Failed to fetch chart data for ticker=%s period=%s", ticker, period)
+        return {"error": "An internal error has occurred."}
 
 
 @app.get("/indices")
