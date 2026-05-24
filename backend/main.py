@@ -480,7 +480,7 @@ async def get_chart_data(ticker: str, period: str = "3mo"):
             "bb_lower": [safe_float(x) for x in df['BBL_20'].tolist()],
             "rsi": [safe_float(x) for x in df['RSI_14'].tolist()],
         })
-    except Exception as e:
+    except Exception:
         logger.exception("Failed to fetch chart data for ticker=%s period=%s", ticker, period)
         return {"error": "An internal error has occurred."}
 
