@@ -11,6 +11,7 @@ import {
 import { useAuth } from "@/components/auth-provider"
 import { loadUserData } from "@/lib/firestore"
 import { API_BASE_URL } from "@/lib/api"
+import { renderTextWithSafeLinks } from "@/lib/safe-links"
 import { MarketValveLogo } from "@/components/logo"
 import Link from "next/link"
 
@@ -144,28 +145,6 @@ export function AIFullPage() {
     setMfPortfolio(updated)
   }
 
-  function renderContent(text: string) {
-    const urlRegex = /(https?:\/\/[^\s)]+)/g
-    const urlTestRegex = /^https?:\/\/[^\s)]+$/
-    const parts = text.split(urlRegex)
-    const getSafeHref = (value: string): string | null => {
-      try {
-        const parsed = new URL(value)
-        return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : null
-      } catch {
-        return null
-      }
-    }
-
-    return parts.map((part, i) => {
-      if (!urlTestRegex.test(part)) return <span key={i}>{part}</span>
-      const safeHref = getSafeHref(part)
-      return safeHref ? (
-        <a key={i} href={safeHref} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2 break-all hover:opacity-80">{part}</a>
-      ) : (<span key={i}>{part}</span>)
-    })
-  }
-
   async function sendMessage(text?: string) {
     const msg = text || input; if (!msg.trim()) return
     setMessages(prev => [...prev, { role: "user", content: msg }]); setInput(""); setLoading(true)
@@ -264,7 +243,7 @@ export function AIFullPage() {
                     {msg.role === "assistant" ? <MarketValveLogo className="w-8 h-8 shrink-0 mt-0.5" /> : <div className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 bg-muted border border-border"><span className="text-xs font-semibold">U</span></div>}
                     <div className={`max-w-[90%] sm:max-w-[80%] space-y-1 ${msg.role === "user" ? "items-end" : ""}`}>
                       <div className={`text-[10px] font-medium px-1 ${msg.role === "user" ? "text-right" : ""} text-muted-foreground`}>{msg.role === "assistant" ? "MarketValve AI" : "You"}{msg.tools_used && msg.tools_used > 0 ? ` • ${msg.tools_used} tools used` : ""}</div>
-                      <div className={`rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${msg.role === "user" ? "bg-primary text-primary-foreground rounded-tr-sm" : "bg-muted/60 text-foreground border border-border/60 rounded-tl-sm"}`}>{renderContent(msg.content)}</div>
+                      <div className={`rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${msg.role === "user" ? "bg-primary text-primary-foreground rounded-tr-sm" : "bg-muted/60 text-foreground border border-border/60 rounded-tl-sm"}`}>{renderTextWithSafeLinks(msg.content, "text-primary underline underline-offset-2 break-all hover:opacity-80")}</div>
                     </div>
                   </div>
                   {msg.role === "assistant" && (msg.reasoning_steps?.length || msg.sources?.length) && (
@@ -309,7 +288,7 @@ export function AIFullPage() {
                   <MarketValveLogo className="w-8 h-8 shrink-0 mt-0.5" />
                   <div className="space-y-1">
                     <div className="text-[10px] font-medium text-muted-foreground px-1">MarketValve AI</div>
-                    <div className="rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap bg-muted/60 text-foreground border border-border/60 rounded-tl-sm">{renderContent(streamingText)}<span className="inline-block w-1.5 h-4 bg-primary/60 ml-0.5 animate-pulse" /></div>
+                    <div className="rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap bg-muted/60 text-foreground border border-border/60 rounded-tl-sm">{renderTextWithSafeLinks(streamingText, "text-primary underline underline-offset-2 break-all hover:opacity-80")}<span className="inline-block w-1.5 h-4 bg-primary/60 ml-0.5 animate-pulse" /></div>
                   </div>
                 </div>
               )}
