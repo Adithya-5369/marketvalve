@@ -101,8 +101,9 @@ async def get_quote(symbol: str):
             "price": round(price, 2) if price else 0, "change": change,
             "change_pct": change_pct
         }
-    except Exception as e:
-        return {"status": "error", "message": str(e)}
+    except Exception:
+        logger.exception("Failed to fetch quote for symbol '%s'", symbol)
+        return {"status": "error", "message": "Unable to fetch quote at the moment."}
 
 
 NIFTY_STOCKS = [
