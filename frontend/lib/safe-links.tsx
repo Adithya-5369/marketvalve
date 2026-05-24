@@ -13,13 +13,12 @@ export function renderTextWithSafeLinks(text: string, linkClassName: string) {
   const parts = text.split(urlRegex)
 
   return parts.map((part, i) => {
-    const key = `${i}-${part}`
-    if (!urlTestRegex.test(part)) return <span key={key}>{part}</span>
+    if (!urlTestRegex.test(part)) return <span key={i}>{part}</span>
     const safeHref = getSafeHref(part)
     return safeHref ? (
-      <a key={key} href={safeHref} target="_blank" rel="noopener noreferrer" className={linkClassName}>
+      <a key={i} href={safeHref} target="_blank" rel="noopener noreferrer" className={linkClassName}>
         {part}
       </a>
-    ) : (<span key={key}>{part}</span>)
+    ) : (<span key={i}>{part}</span>)
   })
 }
