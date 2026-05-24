@@ -5,6 +5,7 @@ import { MarketValveLogo } from "@/components/logo";
 import { Maximize2, Minimize2, ExternalLink, Briefcase, X, Send, Zap, Shield } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { loadUserData } from "@/lib/firestore";
+import { renderTextWithSafeLinks } from "@/lib/safe-links";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 
@@ -132,38 +133,6 @@ export default function AIChat() {
     return () => window.removeEventListener("marketvalve-ask-ai", handleAskAI);
   }, []);
 
-  function renderContent(text: string) {
-    const urlRegex = /(https?:\/\/[^\s)]+)/g;
-    const urlTestRegex = /^https?:\/\/[^\s)]+$/;
-    const parts = text.split(urlRegex);
-    const getSafeHref = (value: string): string | null => {
-      try {
-        const parsed = new URL(value);
-        return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : null;
-      } catch {
-        return null;
-      }
-    };
-
-    return parts.map((part, i) => {
-      if (!urlTestRegex.test(part)) return <span key={i}>{part}</span>;
-      const safeHref = getSafeHref(part);
-      return safeHref ? (
-        <a
-          key={i}
-          href={safeHref}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-primary underline underline-offset-2 break-all hover:opacity-80 transition-opacity"
-        >
-          {part}
-        </a>
-      ) : (
-        <span key={i}>{part}</span>
-      );
-    });
-  }
-
   async function sendMessage(text?: string) {
     const msg = text || input;
     if (!msg.trim()) return;
@@ -275,7 +244,7 @@ export default function AIChat() {
               <div key={i}>
                 <div className={`msg-bubble flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
                   {msg.role === "assistant" && <MarketValveLogo className="w-6 h-6 rounded-md shrink-0 mr-2 mt-0.5" />}
-                  <div className={`max-w-[80%] rounded-xl px-3.5 py-2.5 text-sm leading-relaxed break-words ${msg.role === "user" ? "bg-primary text-primary-foreground rounded-br-sm" : "bg-muted text-foreground border border-border rounded-bl-sm"}`}>{renderContent(msg.content)}</div>
+                  <div className={`max-w-[80%] rounded-xl px-3.5 py-2.5 text-sm leading-relaxed break-words ${msg.role === "user" ? "bg-primary text-primary-foreground rounded-br-sm" : "bg-muted text-foreground border border-border rounded-bl-sm"}`}>{renderTextWithSafeLinks(msg.content, "text-primary underline underline-offset-2 break-all hover:opacity-80 transition-opacity")}</div>
                 </div>
                 {msg.role === "assistant" && (msg.reasoning_steps?.length || msg.sources?.length) && (
                   <div className="ml-8 mt-1.5 space-y-1">
@@ -308,7 +277,7 @@ export default function AIChat() {
             {isStreaming && streamingText && (
               <div className="msg-bubble flex justify-start">
                 <MarketValveLogo className="w-6 h-6 rounded-md shrink-0 mr-2 mt-0.5" />
-                <div className="max-w-[80%] rounded-xl px-3.5 py-2.5 text-sm leading-relaxed break-words bg-muted text-foreground border border-border rounded-bl-sm">{renderContent(streamingText)}<span className="inline-block w-1.5 h-4 bg-primary/60 ml-0.5 animate-pulse" /></div>
+                <div className="max-w-[80%] rounded-xl px-3.5 py-2.5 text-sm leading-relaxed break-words bg-muted text-foreground border border-border rounded-bl-sm">{renderTextWithSafeLinks(streamingText, "text-primary underline underline-offset-2 break-all hover:opacity-80 transition-opacity")}<span className="inline-block w-1.5 h-4 bg-primary/60 ml-0.5 animate-pulse" /></div>
               </div>
             )}
             {showSuggestions && !loading && (
