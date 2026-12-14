@@ -1,9 +1,10 @@
-import yfinance as yf
 import pandas as pd
 import ta as ta_lib
 import numpy as np
 import traceback
 from langchain_core.tools import tool
+
+from marketdata import service
 
 
 
@@ -117,21 +118,23 @@ def detect_rsi_divergence(df: pd.DataFrame, rsi_col: str, lookback: int = 14) ->
 
 
 
-def backtest_signal(df: pd.DataFrame, signal_name: str, signal_func, forward_days: int = 5) -> dict | None:
+def backtest_signal(df: pd.DataFrame, signal_name: str, signal_mask: pd.Series, forward_days: int = 5) -> dict | None:
     """
-    Simple backtest: when this signal fired in the past, how often did price
-    move in the expected direction within `forward_days`?
+    Event study: when the signal fired on day i (using only data up to and
+    including day i), what was the close-to-close return over the next
+    `forward_days` sessions? In-sample, no costs, overlapping windows: this is
+    descriptive, not evidence of a profitable strategy.
     """
     try:
         if len(df) < 60:  # Need enough history
             return None
 
+        closes = df['Close'].to_numpy(dtype=float)
+        mask = signal_mask.fillna(False).to_numpy(dtype=bool)
         signals_fired = []
         for i in range(20, len(df) - forward_days):
-            window = df.iloc[:i+1]
-            if signal_func(window):
-                future_return = (df.iloc[i + forward_days]['Close'] - df.iloc[i]['Close']) / df.iloc[i]['Close'] * 100
-                signals_fired.append(future_return)
+            if mask[i]:
+                signals_fired.append((closes[i + forward_days] - closes[i]) / closes[i] * 100)
 
         if len(signals_fired) < 2:
             return None
@@ -145,58 +148,31 @@ def backtest_signal(df: pd.DataFrame, signal_name: str, signal_func, forward_day
             "avg_return_pct": avg_return,
             "win_rate_pct": win_rate,
             "forward_days": forward_days,
+            "low_sample": len(signals_fired) < 10,
         }
     except Exception:
         return None
 
 
 def run_backtests(df: pd.DataFrame) -> list:
-    """Run backtests for common signals."""
+    """Vectorised, causal signal masks (each uses data up to day i only)."""
     results = []
+    close = df['Close']
+    sma20 = close.rolling(20).mean()
+    sma50 = close.rolling(50).mean()
+    golden = (sma20.shift(1) < sma50.shift(1)) & (sma20 > sma50)
+    rsi = ta_lib.momentum.RSIIndicator(close=close, window=14).rsi()
+    oversold = rsi < 30
+    avg_vol_prev = df['Volume'].rolling(20).mean()
+    vol_spike = df['Volume'] > avg_vol_prev * 1.5
 
-    # Golden Cross backtest
-    def golden_cross_check(w):
-        if len(w) < 52:
-            return False
-        sma20 = w['Close'].rolling(20).mean()
-        sma50 = w['Close'].rolling(50).mean()
-        if pd.isna(sma20.iloc[-1]) or pd.isna(sma50.iloc[-1]):
-            return False
-        if pd.isna(sma20.iloc[-2]) or pd.isna(sma50.iloc[-2]):
-            return False
-        return sma20.iloc[-2] < sma50.iloc[-2] and sma20.iloc[-1] > sma50.iloc[-1]
-
-    r = backtest_signal(df, "Golden Cross (SMA 20/50)", golden_cross_check)
-    if r:
-        results.append(r)
-
-    # RSI Oversold bounce
-    def rsi_oversold_check(w):
-        if len(w) < 16:
-            return False
-        rsi_vals = ta_lib.momentum.RSIIndicator(close=w['Close'], window=14).rsi()
-        if rsi_vals is None or rsi_vals.iloc[-1] is None:
-            return False
-        return float(rsi_vals.iloc[-1]) < 30
-
-    r = backtest_signal(df, "RSI Oversold (<30) Bounce", rsi_oversold_check)
-    if r:
-        results.append(r)
-
-    # Volume spike
-    def volume_spike_check(w):
-        if len(w) < 22:
-            return False
-        avg_vol = w['Volume'].tail(20).mean()
-        return float(w['Volume'].iloc[-1]) > avg_vol * 1.5
-
-    r = backtest_signal(df, "Volume Spike (1.5x avg)", volume_spike_check)
-    if r:
-        results.append(r)
-
+    for name, mask in (("Golden Cross (SMA 20/50)", golden),
+                       ("RSI Oversold (<30)", oversold),
+                       ("Volume Spike (1.5x 20-day avg)", vol_spike)):
+        r = backtest_signal(df, name, mask)
+        if r:
+            results.append(r)
     return results
-
-
 
 
 def calculate_indicators(df: pd.DataFrame) -> pd.DataFrame:
@@ -234,8 +210,7 @@ def chart_pattern(ticker: str) -> str:
     """
     try:
         clean = ticker.upper().replace(".NS", "").strip()
-        stock = yf.Ticker(clean + ".NS")
-        df = stock.history(period="6mo")  # Extended to 6mo for better backtesting
+        df = service.get_history(clean, period="1y").copy()
 
         if df.empty or len(df) < 20:
             return f"Not enough data for {clean} to detect patterns."
@@ -285,7 +260,7 @@ def chart_pattern(ticker: str) -> str:
                 elif prev_sma20 > prev_sma50 and sma20 < sma50:
                     patterns.append("💀 Death Cross detected — strong bearish signal")
 
-        if rsi:
+        if rsi is not None:
             if rsi > 70:
                 patterns.append(f"⚠️ Overbought — RSI at {rsi} (above 70)")
             elif rsi < 30:
@@ -295,11 +270,11 @@ def chart_pattern(ticker: str) -> str:
             else:
                 patterns.append(f"📉 Bearish momentum — RSI at {rsi}")
 
-        if macd and signal:
+        if macd is not None and signal is not None:
             if macd > signal:
-                patterns.append("🟢 MACD bullish crossover — buy signal")
+                patterns.append("🟢 MACD above its signal line (bullish momentum)")
             else:
-                patterns.append("🔴 MACD bearish crossover — sell signal")
+                patterns.append("🔴 MACD below its signal line (bearish momentum)")
 
         if current_price >= high_20 * 0.99:
             patterns.append(f"🚀 Near 20-day HIGH breakout at ₹{high_20}")
@@ -320,7 +295,7 @@ def chart_pattern(ticker: str) -> str:
         backtests = run_backtests(df)
 
         output = f"[Technical Analysis — {clean}]\n"
-        output += f"Current Price: ₹{current_price}\n"
+        output += f"Last daily close: ₹{current_price}\n"
         output += f"20-day Range: ₹{low_20} — ₹{high_20}\n\n"
 
         if sma20: output += f"SMA 20: ₹{sma20}\n"
@@ -364,4 +339,4 @@ def chart_pattern(ticker: str) -> str:
 
     except Exception as e:
         traceback.print_exc()
-        return f"Error analyzing {ticker}: {str(e)}"
+        return f"Technical analysis for {ticker} is unavailable right now."

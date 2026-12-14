@@ -1,139 +1,70 @@
-from curl_cffi import requests
+"""AI tool: latest quote for an NSE stock or index, via the shared data layer.
+
+Same cache and contract as the REST /quote endpoint, so chat and dashboard
+never disagree.
+"""
+
 from langchain_core.tools import tool
 
-# Reusable NSE session helper
-def _nse_session():
-    session = requests.Session(impersonate="chrome")
-    headers = {
-        "accept": "application/json, text/javascript, */*; q=0.01",
-        "referer": "https://www.nseindia.com/get-quotes/equity?symbol=RELIANCE",
-        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36",
-    }
-    # Hit homepage first to get cookies
-    session.get("https://www.nseindia.com", headers=headers, timeout=10)
-    return session, headers
+from marketdata import service
 
-
-# Common index name → NSE API index name
-INDEX_MAP = {
-    "NIFTY": "NIFTY 50",
-    "NIFTY50": "NIFTY 50",
-    "SENSEX": "SENSEX",
-    "BANKNIFTY": "NIFTY BANK",
-    "NIFTYBANK": "NIFTY BANK",
-    "NIFTYIT": "NIFTY IT",
-    "NIFTYPHARMA": "NIFTY PHARMA",
-    "NIFTYMIDCAP": "NIFTY MIDCAP 50",
+INDEX_ALIASES = {
+    "NIFTY": "NIFTY 50", "NIFTY50": "NIFTY 50", "BANKNIFTY": "NIFTY BANK", "NIFTYBANK": "NIFTY BANK",
+    "NIFTYIT": "NIFTY IT", "NIFTYPHARMA": "NIFTY PHARMA", "NIFTYMIDCAP": "NIFTY MIDCAP 50",
+    "NIFTYNEXT50": "NIFTY NEXT 50", "FINNIFTY": "NIFTY FINANCIAL SERVICES",
+}
+FRESHNESS_TEXT = {
+    "live": "live", "delayed": "delayed", "end_of_day": "end of day (market closed)",
+    "stale": "STALE (provider unavailable, last cached value)", "unavailable": "unavailable",
 }
 
 
-def _fetch_index(clean: str) -> str | None:
-    """Try fetching as an index from NSE allIndices API."""
-    nse_name = INDEX_MAP.get(clean)
+def _fmt(v, prefix="₹"):
+    return f"{prefix}{v:,.2f}" if isinstance(v, (int, float)) else "n/a"
+
+
+def _index_text(key: str) -> str | None:
+    nse_name = INDEX_ALIASES.get(key)
     if not nse_name:
         return None
-
-    try:
-        session, headers = _nse_session()
-        res = session.get(
-            "https://www.nseindia.com/api/allIndices",
-            headers=headers,
-            timeout=10,
-        )
-        if res.status_code != 200:
-            return None
-
-        for item in res.json().get("data", []):
-            if item.get("index") == nse_name:
-                last = item.get("last", 0)
-                change = item.get("percentChange", 0)
-                prev_close = item.get("previousClose", 0)
-                abs_change = round(float(last) - float(prev_close), 2)
-                arrow = "▲" if float(change) >= 0 else "▼"
-
-                return (
-                    f"[NSE Live Index Data]\n"
-                    f"Index: {nse_name}\n"
-                    f"Value: ₹{last:,}\n"
-                    f"Change: {arrow} ₹{abs(abs_change)} ({float(change):+.2f}%)\n"
-                    f"Previous Close: ₹{prev_close:,}\n"
-                    f"Source: NSE India (Real-time)"
-                )
-    except Exception:
-        pass
-    return None
-
-
-def _fetch_stock(clean: str) -> str | None:
-    """Fetch a single stock quote from NSE quote API."""
-    try:
-        session, headers = _nse_session()
-        url = f"https://www.nseindia.com/api/quote-equity?symbol={clean}"
-        res = session.get(url, headers=headers, timeout=10)
-
-        if res.status_code != 200:
-            return None
-
-        data = res.json()
-        info = data.get("priceInfo", {})
-        meta = data.get("info", {})
-
-        last_price = info.get("lastPrice", 0)
-        change = info.get("change", 0)
-        change_pct = info.get("pChange", 0)
-        prev_close = info.get("previousClose", 0)
-        open_price = info.get("open", 0)
-        day_high = info.get("intraDayHighLow", {}).get("max", 0)
-        day_low = info.get("intraDayHighLow", {}).get("min", 0)
-        volume = data.get("securityWiseDP", {}).get("quantityTraded", "N/A")
-        company = meta.get("companyName", clean)
-
-        arrow = "▲" if float(change) >= 0 else "▼"
-
-        return (
-            f"[NSE Live Data]\n"
-            f"Company: {company}\n"
-            f"Symbol: {clean}\n"
-            f"Price: ₹{last_price}\n"
-            f"Change: {arrow} ₹{abs(float(change)):.2f} ({float(change_pct):+.2f}%)\n"
-            f"Open: ₹{open_price} | High: ₹{day_high} | Low: ₹{day_low}\n"
-            f"Previous Close: ₹{prev_close}\n"
-            f"Volume: {volume}\n"
-            f"Source: NSE India (Real-time)"
-        )
-    except Exception:
-        pass
-    return None
+    rows, _ = service.get_indices({nse_name: nse_name})
+    if not rows:
+        return None
+    r = rows[0]
+    ts = r.exchange_timestamp.strftime("%d %b %Y %H:%M IST") if r.exchange_timestamp else "unknown time"
+    return (f"Index: {r.name}\nValue: {r.last:,.2f}\nChange vs previous close: {r.change:+,.2f} ({r.change_pct:+.2f}%)\n"
+            f"Previous close: {r.previous_close:,.2f}\nAs of: {ts} | Freshness: {FRESHNESS_TEXT[r.freshness.value]}\n"
+            f"Source: NSE")
 
 
 @tool
 def price_fetch(ticker: str) -> str:
-    """
-    Fetches current price, percentage change, and volume for any NSE stock or index.
-    Handles stocks (RELIANCE, TCS, HDFCBANK) and indices (NIFTY50, SENSEX, BANKNIFTY).
-    Automatically figures out the correct symbol format.
-    Example input: RELIANCE, NIFTY50, SENSEX, BANKNIFTY, TCS
-    """
+    """Latest price, change vs previous close, day range and timestamp for an NSE
+    stock (e.g. RELIANCE, TCS, M&M) or index (NIFTY50, BANKNIFTY, NIFTYIT).
+    Sensex is a BSE index and is not available from this tool."""
+    key = ticker.upper().strip().replace(" ", "").replace(".NS", "")
     try:
-        clean = (
-            ticker.upper()
-            .strip()
-            .replace(".NS", "")
-            .replace(".BSE", "")
-            .replace(" ", "")
-        )
-
-        # 1) Try as index first
-        result = _fetch_index(clean)
-        if result:
-            return result
-
-        # 2) Try as stock
-        result = _fetch_stock(clean)
-        if result:
-            return result
-
-        return f"No data found for '{ticker}'. Please check if it's a valid NSE stock or index symbol."
-
-    except Exception as e:
-        return f"Error fetching {ticker}: {str(e)}"
+        text = _index_text(key)
+        if text:
+            return text
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        q = service.get_quote(key)
+    except service.InvalidSymbol:
+        return f"'{ticker}' is not a valid NSE symbol."
+    except Exception:  # noqa: BLE001
+        return f"Quote for '{ticker}' is unavailable right now (data providers not reachable)."
+    as_of = (q.exchange_timestamp.strftime("%d %b %Y %H:%M IST") if q.exchange_timestamp
+             else f"session {q.session_date}")
+    lines = [
+        f"Company: {q.name or q.symbol} ({q.symbol}, NSE)",
+        f"Last price: {_fmt(q.last_price)}",
+        f"Change vs previous close: {q.change:+,.2f} ({q.change_pct:+.2f}%)" if q.change is not None else "Change: n/a",
+        f"Previous close: {_fmt(q.previous_close)} | Open: {_fmt(q.open)} | High: {_fmt(q.high)} | Low: {_fmt(q.low)}",
+        f"As of: {as_of} | Freshness: {FRESHNESS_TEXT[q.freshness.value]}",
+        f"Source: {'NSE' if q.source == 'nse_website' else 'Yahoo Finance daily bars'}",
+    ]
+    if q.quality_flags:
+        lines.append(f"Data quality flags: {', '.join(q.quality_flags)}")
+    return "\n".join(lines)
