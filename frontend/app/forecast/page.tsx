@@ -1,10 +1,8 @@
-import { DashboardLayout } from "@/components/dashboard-layout"
-import { ForecastPage } from "@/components/pages/forecast-page"
+import { notFound } from "next/navigation"
 
-export default function Forecast() {
-  return (
-    <DashboardLayout>
-      <ForecastPage />
-    </DashboardLayout>
-  )
+// Disabled in MarketValve 2.0: this template page rendered hardcoded sample
+// financial data. The original component is kept under components/ for
+// rework on real data (see docs/ROADMAP.md).
+export default function Page() {
+  notFound()
 }

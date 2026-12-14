@@ -1,10 +1,8 @@
-import { DashboardLayout } from "@/components/dashboard-layout"
-import { PortfolioEtfsPage } from "@/components/pages/portfolio-etfs-page"
+import { notFound } from "next/navigation"
 
-export default function EtfsPage() {
-  return (
-    <DashboardLayout>
-      <PortfolioEtfsPage />
-    </DashboardLayout>
-  )
+// Disabled in MarketValve 2.0: this template page rendered hardcoded sample
+// financial data. The original component is kept under components/ for
+// rework on real data (see docs/ROADMAP.md).
+export default function Page() {
+  notFound()
 }
