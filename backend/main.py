@@ -1,647 +1,55 @@
-from curl_cffi import requests
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from agents.market_agent import run_agent
-import yfinance as yf
-import ta as ta_lib
-import numpy as np
-import math
+"""MarketValve API.
+
+Endpoints are plain `def` on purpose: the data providers are blocking
+libraries, and FastAPI runs sync endpoints in a worker pool. (Pre-2.0 they
+were `async def`, which blocked the event loop on every upstream call.)
+"""
+
+from __future__ import annotations
+
 import logging
+import math
+import os
+from concurrent.futures import ThreadPoolExecutor
+from typing import Literal
+
+import ta as ta_lib
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+from agents import llm_router
+from agents.market_agent import run_agent
+from marketdata import calc, service
+from marketdata.resilience import TTLCache
+from marketdata.schema import SessionStatus
+from security.auth import Identity, RateLimiter, identify
+from tools.mutual_funds import analyze_fund_portfolio, get_fund_nav, search_mutual_funds
 from tools.opportunity_radar import (
-    fetch_nse_direct_deals, fetch_market_news, detect_signals,
-    fetch_corporate_filings, fetch_insider_trades, fetch_quarterly_results,
-    fetch_management_commentary
+    detect_signals, fetch_corporate_filings, fetch_insider_trades, fetch_management_commentary,
+    fetch_market_news, fetch_nse_direct_deals, fetch_quarterly_results,
 )
-from datetime import datetime, timezone, timedelta
-from tools.mutual_funds import search_mutual_funds, get_fund_nav, analyze_fund_portfolio
 
-IST = timezone(timedelta(hours=5, minutes=30))
-logger = logging.getLogger(__name__)
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
+                    format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger("marketvalve")
 
-def safe_float(x):
-    try:
-        v = float(x)
-        return v if math.isfinite(v) else None
-    except:
-        return None
+app = FastAPI(title="MarketValve API", version="2.0.0-dev")
 
-def safe_int(x):
-    try:
-        return int(x) if x == x else 0
-    except:
-        return 0
-
-app = FastAPI(title="MarketValve API")
-
+_origins = [o.strip() for o in os.getenv(
+    "MV_CORS_ORIGINS", "http://localhost:3000,https://marketvalve.vercel.app").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "https://marketvalve.vercel.app"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_origins,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
-
-
-def fetch_nse_quote(symbol: str):
-    """Fetch real-time quote directly from NSE."""
-    try:
-        session = requests.Session(impersonate="chrome")
-        headers = {
-            "accept": "application/json, text/javascript, */*; q=0.01",
-            "referer": f"https://www.nseindia.com/get-quotes/equity?symbol={symbol}",
-            "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36"
-        }
-        session.get("https://www.nseindia.com", headers=headers, timeout=10)
-        url = f"https://www.nseindia.com/api/quote-equity?symbol={symbol.upper()}"
-        res = session.get(url, headers=headers, timeout=10)
-        
-        if res.status_code == 200:
-            data = res.json()
-            price_info = data.get("priceInfo", {})
-            return {
-                "status": "success",
-                "symbol": symbol.upper(),
-                "price": price_info.get("lastPrice", 0),
-                "close": price_info.get("close", 0),
-                "open": price_info.get("open", 0),
-                "high": price_info.get("intraDayHighLow", {}).get("max", 0),
-                "low": price_info.get("intraDayHighLow", {}).get("min", 0),
-                "change": price_info.get("change", 0),
-                "change_pct": price_info.get("pChange", 0),
-                "volume": data.get("securityWiseDP", {}).get("quantityTraded", 0)
-            }
-    except Exception as e:
-        print(f"NSE Quote fetch error for {symbol}: {e}")
-    return None
-
-@app.get("/quote/{symbol}")
-async def get_quote(symbol: str):
-    """Get live price for a single NSE stock."""
-    # Try NSE Direct first for 100% accuracy
-    nse_data = fetch_nse_quote(symbol)
-    if nse_data:
-        return nse_data
-        
-    # Fallback to yfinance if NSE is blocked/down
-    ticker = symbol.upper()
-    if not ticker.endswith(".NS"):
-        ticker += ".NS"
-    try:
-        t = yf.Ticker(ticker)
-        hist = t.history(period="2d")
-        if hist.empty:
-            return {"status": "error", "message": f"No data for {symbol}"}
-        price = safe_float(hist["Close"].iloc[-1])
-        prev = safe_float(hist["Close"].iloc[-2]) if len(hist) > 1 else price
-        change = round(price - prev, 2) if price and prev else 0
-        change_pct = round((change / prev) * 100, 2) if prev else 0
-        return {
-            "status": "success", "symbol": symbol.upper().replace(".NS", ""),
-            "price": round(price, 2) if price else 0, "change": change,
-            "change_pct": change_pct
-        }
-    except Exception:
-        logger.exception("Failed to fetch quote for symbol '%s'", symbol)
-        return {"status": "error", "message": "Unable to fetch quote at the moment."}
-
-
-NIFTY_STOCKS = [
-    {"ticker": "RELIANCE.NS", "name": "Reliance Industries"},
-    {"ticker": "TCS.NS", "name": "Tata Consultancy Services"},
-    {"ticker": "HDFCBANK.NS", "name": "HDFC Bank"},
-    {"ticker": "INFY.NS", "name": "Infosys"},
-    {"ticker": "ICICIBANK.NS", "name": "ICICI Bank"},
-    {"ticker": "WIPRO.NS", "name": "Wipro"},
-    {"ticker": "SBIN.NS", "name": "State Bank of India"},
-    {"ticker": "BAJFINANCE.NS", "name": "Bajaj Finance"},
-    {"ticker": "HINDUNILVR.NS", "name": "Hindustan Unilever"},
-    {"ticker": "TMPV.NS", "name": "Tata Motors Passenger Vhcls Ltd"},
-    {"ticker": "ADANIENT.NS", "name": "Adani Enterprises"},
-    {"ticker": "ADANIPORTS.NS", "name": "Adani Ports"},
-    {"ticker": "APOLLOHOSP.NS", "name": "Apollo Hospitals"},
-    {"ticker": "ASIANPAINT.NS", "name": "Asian Paints"},
-    {"ticker": "AXISBANK.NS", "name": "Axis Bank"},
-    {"ticker": "BAJAJ-AUTO.NS", "name": "Bajaj Auto"},
-    {"ticker": "BAJAJFINSV.NS", "name": "Bajaj Finserv"},
-    {"ticker": "BPCL.NS", "name": "BPCL"},
-    {"ticker": "BHARTIARTL.NS", "name": "Bharti Airtel"},
-    {"ticker": "BRITANNIA.NS", "name": "Britannia"},
-    {"ticker": "CIPLA.NS", "name": "Cipla"},
-    {"ticker": "COALINDIA.NS", "name": "Coal India"},
-    {"ticker": "DIVISLAB.NS", "name": "Divi's Labs"},
-    {"ticker": "DRREDDY.NS", "name": "Dr Reddy's"},
-    {"ticker": "EICHERMOT.NS", "name": "Eicher Motors"},
-    {"ticker": "GRASIM.NS", "name": "Grasim"},
-    {"ticker": "HCLTECH.NS", "name": "HCL Tech"},
-    {"ticker": "HDFCLIFE.NS", "name": "HDFC Life"},
-    {"ticker": "HEROMOTOCO.NS", "name": "Hero MotoCorp"},
-    {"ticker": "HINDALCO.NS", "name": "Hindalco"},
-    {"ticker": "INDUSINDBK.NS", "name": "IndusInd Bank"},
-    {"ticker": "ITC.NS", "name": "ITC"},
-    {"ticker": "JSWSTEEL.NS", "name": "JSW Steel"},
-    {"ticker": "KOTAKBANK.NS", "name": "Kotak Bank"},
-    {"ticker": "LT.NS", "name": "L&T"},
-    {"ticker": "M&M.NS", "name": "Mahindra & Mahindra"},
-    {"ticker": "MARUTI.NS", "name": "Maruti Suzuki"},
-    {"ticker": "NESTLEIND.NS", "name": "Nestle India"},
-    {"ticker": "NTPC.NS", "name": "NTPC"},
-    {"ticker": "ONGC.NS", "name": "ONGC"},
-    {"ticker": "POWERGRID.NS", "name": "Power Grid"},
-    {"ticker": "SBILIFE.NS", "name": "SBI Life"},
-    {"ticker": "SHRIRAMFIN.NS", "name": "Shriram Finance"},
-    {"ticker": "SUNPHARMA.NS", "name": "Sun Pharma"},
-    {"ticker": "TATACONSUM.NS", "name": "Tata Consumer"},
-    {"ticker": "TATASTEEL.NS", "name": "Tata Steel"},
-    {"ticker": "TECHM.NS", "name": "Tech Mahindra"},
-    {"ticker": "TITAN.NS", "name": "Titan"},
-    {"ticker": "ULTRACEMCO.NS", "name": "UltraTech Cement"},
-    {"ticker": "VEDL.NS", "name": "Vedanta"},
-]
-
-INDICES = [
-    {"ticker": "^NSEI", "name": "Nifty 50"},
-    {"ticker": "^BSESN", "name": "Sensex"},
-    {"ticker": "^NSEBANK", "name": "Nifty Bank"},
-    {"ticker": "^CNXIT", "name": "Nifty IT"},
-]
-
-@app.get("/")
-async def root():
-    return {"status": "MarketValve API is running"}
-
-@app.get("/health")
-async def health():
-    return {"status": "ok", "service": "MarketValve API"}
-
-
-def _fetch_nse_market_status() -> dict | None:
-    """Query NSE's own marketStatus API for real-time trading state."""
-    try:
-        session = requests.Session(impersonate="chrome")
-        headers = {
-            "accept": "application/json, text/javascript, */*; q=0.01",
-            "referer": "https://www.nseindia.com",
-            "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36",
-        }
-        session.get("https://www.nseindia.com", headers=headers, timeout=10)
-        res = session.get(
-            "https://www.nseindia.com/api/marketStatus",
-            headers=headers,
-            timeout=10,
-        )
-        if res.status_code == 200:
-            data = res.json()
-            market_state = data.get("marketState", [])
-            # Find the "Capital Market" (equity) entry
-            for entry in market_state:
-                market = entry.get("market", "")
-                if "Capital" in market or "Equity" in market:
-                    status_text = entry.get("marketStatus", "").strip()
-                    trade_date = entry.get("tradeDate", "")
-                    is_open = status_text.lower() in (
-                        "open",
-                        "normal market open",
-                        "pre open",
-                        "pre-open",
-                    )
-                    reason = None
-                    if "close" in status_text.lower():
-                        reason = entry.get("marketStatusMessage", None)
-                    return {
-                        "is_open": is_open,
-                        "status": status_text,
-                        "trade_date": trade_date,
-                        "reason": reason,
-                    }
-    except Exception as e:
-        print(f"NSE marketStatus API error: {e}")
-    return None
-
-
-def _fallback_market_status() -> dict:
-    """Fallback: determine market status from IST time + weekday."""
-    now = datetime.now(IST)
-    day = now.weekday()  # 0=Mon … 6=Sun
-    hour, minute = now.hour, now.minute
-
-    is_weekend = day >= 5
-    minutes_since_midnight = hour * 60 + minute
-    market_open_min = 9 * 60 + 15   # 09:15
-    market_close_min = 15 * 60 + 30  # 15:30
-
-    is_live = (
-        not is_weekend
-        and market_open_min <= minutes_since_midnight <= market_close_min
-    )
-
-    if is_weekend:
-        reason = "Weekend"
-    elif minutes_since_midnight < market_open_min:
-        reason = "Pre-market"
-    elif minutes_since_midnight > market_close_min:
-        reason = "After hours"
-    else:
-        reason = None
-
-    return {
-        "is_open": is_live,
-        "status": "Open" if is_live else "Closed",
-        "trade_date": now.strftime("%d-%b-%Y"),
-        "reason": reason,
-    }
-
-
-@app.get("/market-status")
-async def get_market_status():
-    """Dynamic market status — queries NSE first, falls back to IST time check."""
-    nse = _fetch_nse_market_status()
-    result = nse if nse else _fallback_market_status()
-    result["timestamp"] = datetime.now(IST).isoformat()
-    return result
-
-def fetch_all_nifty50_live():
-    """Fetches all 50 Nifty stocks in a single request from the NSE Index Tracker."""
-    try:
-        session = requests.Session(impersonate="chrome")
-        headers = {
-            "accept": "application/json, text/javascript, */*; q=0.01",
-            "referer": "https://www.nseindia.com/market-data/live-equity-market",
-            "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36"
-        }
-        
-        session.get("https://www.nseindia.com", headers=headers, timeout=10)
-        
-        url = "https://www.nseindia.com/api/equity-stockIndices?index=NIFTY%2050"
-        res = session.get(url, headers=headers, timeout=10)
-        
-        if res.status_code == 200:
-            payload = res.json()
-            raw_data = payload.get("data", [])
-            
-            results = []
-            for item in raw_data:
-                symbol = item.get("symbol")
-                if symbol == "NIFTY 50":
-                    continue
-                    
-                current_price = item.get("lastPrice", 0)
-                change_pct = item.get("pChange", 0)
-                
-                try:
-                    cp = float(change_pct)
-                except (ValueError, TypeError):
-                    cp = 0.0
-                
-                results.append({
-                    "ticker": symbol,
-                    "name": symbol,
-                    "price": str(current_price),
-                    "change": str(round(cp, 2)), 
-                    "positive": bool(cp >= 0)
-                })
-            
-            return results
-        else:
-            print(f"Failed to fetch Index Tracker. Status: {res.status_code}")
-            
-    except Exception as e:
-        print(f"Index Tracker fetch error: {e}")
-    return []
-
-@app.get("/stocks")
-async def get_stocks():
-    results = fetch_all_nifty50_live()
-    
-    if not results:
-        print("NSE API empty, falling back to empty list.")
-        return []
-        
-    return results
-
-@app.get("/radar")
-async def get_radar(stock: str = "ALL"):
-    query = stock.upper()
-    nse_data = fetch_nse_direct_deals(query)
-    articles = fetch_market_news()
-    signals = detect_signals(articles, "" if stock == "ALL" else query)
-    filings = fetch_corporate_filings(query)
-    insider = fetch_insider_trades(query)
-    results = fetch_quarterly_results(query)
-    commentary = fetch_management_commentary(query)
-    return {
-        "date": datetime.now().strftime("%d %b %Y"),
-        "nse_deals": nse_data,
-        "signals": signals,
-        "total_signals": len(signals),
-        "corporate_filings": filings,
-        "insider_trades": insider,
-        "quarterly_results": results,
-        "management_commentary": commentary,
-    }
-
-def fetch_all_indices_live():
-    """Fetches all major indices in a single request from the NSE."""
-    try:
-        from curl_cffi import requests
-        
-        session = requests.Session(impersonate="chrome")
-        headers = {
-            "accept": "application/json, text/javascript, */*; q=0.01",
-            "referer": "https://www.nseindia.com/market-data/live-market-indices",
-            "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36"
-        }
-        
-        session.get("https://www.nseindia.com", headers=headers, timeout=10)
-        
-        url = "https://www.nseindia.com/api/allIndices"
-        res = session.get(url, headers=headers, timeout=10)
-        
-        if res.status_code == 200:
-            data = res.json().get("data", [])
-            
-            target_indices = {
-                "NIFTY 50": "Nifty 50",
-                "NIFTY BANK": "Nifty Bank",
-                "NIFTY IT": "Nifty IT",
-                "NIFTY NEXT 50": "Nifty Next 50"
-            }
-            
-            results = []
-            for item in data:
-                nse_name = item.get("index")
-                
-                if nse_name in target_indices:
-                    current = item.get("last", 0)
-                    change_pct = item.get("percentChange", 0)
-                    
-                    try:
-                        cp = float(change_pct)
-                    except (ValueError, TypeError):
-                        cp = 0.0
-                    
-                    results.append({
-                        "name": target_indices[nse_name],
-                        "value": str(current),
-                        "change": str(round(cp, 2)), 
-                        "positive": bool(cp >= 0)
-                    })
-            
-            results.sort(key=lambda x: list(target_indices.values()).index(x["name"]))
-            return results
-            
-        else:
-            print(f"Failed to fetch Indices. Status: {res.status_code}")
-            
-    except Exception as e:
-        print(f"Indices fetch error: {e}")
-        
-    return []
-
-@app.get("/chart/{ticker}")
-async def get_chart_data(ticker: str, period: str = "3mo"):
-    """Fetch historical chart data with technical indicators."""
-    try:
-        import pandas as pd
-        clean = ticker.upper().replace(".NS", "")
-        stock = yf.Ticker(f"{clean}.NS")
-        df = stock.history(period=period)
-        if df.empty:
-            return {"error": "No data found"}
-            
-        # Try live NSE quote for accurate current price
-        live = fetch_nse_quote(clean)
-        if live and live.get("status") == "success" and live.get("price"):
-            nse_last = float(live["price"] or 0)
-            nse_close = float(live.get("close") or 0)
-            # Official close if > 0 (market closed), else LTP (market open)
-            best_close = nse_close if nse_close > 0 else nse_last
-            nse_open = float(live.get("open") or best_close)
-            nse_high = float(live.get("high") or best_close)
-            nse_low = float(live.get("low") or best_close)
-            nse_vol = safe_int(live.get("volume", 0))
-
-            today_date = datetime.now(IST).date()
-            last_date_in_df = df.index[-1].date()
-
-            if last_date_in_df != today_date:
-                # Appending fresh candle for today if missing (stale yfinance data)
-                today_str = datetime.now(IST).strftime("%Y-%m-%d")
-                new_idx = pd.Timestamp(today_str, tz=df.index.tzinfo)
-                new_row = pd.DataFrame({
-                    'Open': [nse_open],
-                    'High': [nse_high],
-                    'Low': [nse_low],
-                    'Close': [best_close],
-                    'Volume': [nse_vol]
-                }, index=[new_idx])
-                df = pd.concat([df, new_row])
-            else:
-                # Updating the current day's candle with live NSE data
-                df.iloc[-1, df.columns.get_loc('Open')] = nse_open
-                df.iloc[-1, df.columns.get_loc('High')] = nse_high
-                df.iloc[-1, df.columns.get_loc('Low')] = nse_low
-                df.iloc[-1, df.columns.get_loc('Close')] = best_close
-                if nse_vol > 0:
-                    df.iloc[-1, df.columns.get_loc('Volume')] = max(df.iloc[-1, df.columns.get_loc('Volume')], nse_vol)
-
-        df['SMA_20'] = ta_lib.trend.SMAIndicator(close=df['Close'], window=20).sma_indicator()
-        df['SMA_50'] = ta_lib.trend.SMAIndicator(close=df['Close'], window=50).sma_indicator()
-        bb = ta_lib.volatility.BollingerBands(close=df['Close'], window=20)
-        df['BBU_20'] = bb.bollinger_hband()
-        df['BBL_20'] = bb.bollinger_lband()
-        df['RSI_14'] = ta_lib.momentum.RSIIndicator(close=df['Close'], window=14).rsi()
-
-        dates = df.index.strftime("%Y-%m-%d").tolist()
-
-        closes = [safe_float(x) for x in df['Close']]
-        valid_closes = [c for c in closes if c is not None]
-        last_price = valid_closes[-1] if valid_closes else 0
-        prev_close = valid_closes[-2] if len(valid_closes) > 1 else last_price
-        
-        price_change = round(last_price - prev_close, 2) if last_price and prev_close else 0
-        pct_change = round((price_change / prev_close) * 100, 2) if prev_close else 0
-
-        return _sanitize_floats({
-            "ticker": clean,
-            "dates": dates,
-            "lastPrice": last_price,
-            "change": price_change,
-            "changePct": pct_change,
-            "ohlc": {
-                "open":  [safe_float(x) for x in df['Open']],
-                "high":  [safe_float(x) for x in df['High']],
-                "low":   [safe_float(x) for x in df['Low']],
-                "close": closes,
-            },
-            "volume": [safe_int(x) for x in df['Volume']],
-            "sma20":  [safe_float(x) for x in df['SMA_20'].tolist()],
-            "sma50":  [safe_float(x) for x in df['SMA_50'].tolist()],
-            "bb_upper": [safe_float(x) for x in df['BBU_20'].tolist()],
-            "bb_lower": [safe_float(x) for x in df['BBL_20'].tolist()],
-            "rsi": [safe_float(x) for x in df['RSI_14'].tolist()],
-        })
-    except Exception:
-        logger.exception("Failed to fetch chart data for ticker=%s period=%s", ticker, period)
-        return {"error": "An internal error has occurred."}
-
-
-@app.get("/indices")
-async def get_indices():
-    results = fetch_all_indices_live()
-    return results
-
-class Query(BaseModel):
-    message: str
-    portfolio: list = []
-    history: list = []
-
-@app.post("/chat")
-async def chat(query: Query):
-    result = run_agent(query.message, query.portfolio, query.history)
-    return result
-
-
-
-
-def fetch_nse_stock_list(index_name: str = "NIFTY 200") -> list:
-    """Fetch stock symbols from any NSE index dynamically."""
-    try:
-        session = requests.Session(impersonate="chrome")
-        headers = {
-            "accept": "application/json",
-            "referer": "https://www.nseindia.com/market-data/live-equity-market",
-            "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0"
-        }
-        session.get("https://www.nseindia.com", headers=headers, timeout=10)
-        
-        index_encoded = index_name.replace(" ", "%20")
-        url = f"https://www.nseindia.com/api/equity-stockIndices?index={index_encoded}"
-        res = session.get(url, headers=headers, timeout=15)
-        
-        if res.status_code == 200:
-            data = res.json().get("data", [])
-            symbols = []
-            for item in data:
-                sym = item.get("symbol", "")
-                if sym and sym != index_name:
-                    symbols.append(sym)
-            return symbols
-    except Exception as e:
-        print(f"NSE stock list fetch error: {e}")
-    return []
-
-
-@app.get("/scan")
-async def scan_nse_universe(scope: str = "nifty200"):
-    """Scan NSE stocks for technical pattern signals."""
-    # Map scope to NSE index name
-    index_map = {
-        "nifty50":     "NIFTY 50",
-        "banknifty":   "NIFTY BANK",
-        "finnifty":    "NIFTY FIN SERVICE",
-        "midcapnifty": "NIFTY MIDCAP 50",
-    }
-    index_name = index_map.get(scope.lower(), "NIFTY 200")
-    tickers = fetch_nse_stock_list(index_name)
-    
-
-    if not tickers:
-        print(f"NSE API failed for {index_name}, falling back to robust Nifty 50 defaults")
-        tickers = [s["ticker"].replace(".NS", "") for s in NIFTY_STOCKS]
-
-    alerts = []
-    scanned = 0
-    errors = 0
-
-    for symbol in tickers:
-        try:
-            stock = yf.Ticker(symbol + ".NS")
-            df = stock.history(period="3mo")
-            if df.empty or len(df) < 20:
-                continue
-
-            scanned += 1
-            price = round(float(df['Close'].iloc[-1]), 2)
-
-            # Calculate indicators
-            df['RSI_14'] = ta_lib.momentum.RSIIndicator(close=df['Close'], window=14).rsi()
-            macd_ind = ta_lib.trend.MACD(close=df['Close'])
-            df['MACD_12_26_9'] = macd_ind.macd()
-            df['MACDs_12_26_9'] = macd_ind.macd_signal()
-            df['SMA_20'] = ta_lib.trend.SMAIndicator(close=df['Close'], window=20).sma_indicator()
-            df['SMA_50'] = ta_lib.trend.SMAIndicator(close=df['Close'], window=50).sma_indicator()
-
-            rsi = float(df['RSI_14'].iloc[-1]) if not np.isnan(df['RSI_14'].iloc[-1]) else None
-            macd_val = float(df['MACD_12_26_9'].iloc[-1]) if not np.isnan(df['MACD_12_26_9'].iloc[-1]) else None
-            signal_val = float(df['MACDs_12_26_9'].iloc[-1]) if not np.isnan(df['MACDs_12_26_9'].iloc[-1]) else None
-            sma20 = float(df['SMA_20'].iloc[-1]) if not np.isnan(df['SMA_20'].iloc[-1]) else None
-            sma50 = float(df['SMA_50'].iloc[-1]) if not np.isnan(df['SMA_50'].iloc[-1]) else None
-
-            signals_found = []
-
-            # Technical Analysis Signals
-            if rsi and rsi < 30:
-                signals_found.append({"type": "RSI Oversold", "detail": f"RSI: {round(rsi, 1)}", "direction": "bullish"})
-            elif rsi and rsi > 70:
-                signals_found.append({"type": "RSI Overbought", "detail": f"RSI: {round(rsi, 1)}", "direction": "bearish"})
-
-            # MACD crossover
-            if macd_val and signal_val:
-                prev_macd = float(df['MACD_12_26_9'].iloc[-2]) if not np.isnan(df['MACD_12_26_9'].iloc[-2]) else None
-                prev_signal = float(df['MACDs_12_26_9'].iloc[-2]) if not np.isnan(df['MACDs_12_26_9'].iloc[-2]) else None
-                if prev_macd and prev_signal:
-                    if prev_macd < prev_signal and macd_val > signal_val:
-                        signals_found.append({"type": "MACD Bullish Cross", "detail": "MACD crossed above signal", "direction": "bullish"})
-                    elif prev_macd > prev_signal and macd_val < signal_val:
-                        signals_found.append({"type": "MACD Bearish Cross", "detail": "MACD crossed below signal", "direction": "bearish"})
-
-            # Golden/Death cross
-            if sma20 and sma50:
-                prev_sma20 = float(df['SMA_20'].iloc[-2]) if not np.isnan(df['SMA_20'].iloc[-2]) else None
-                prev_sma50 = float(df['SMA_50'].iloc[-2]) if not np.isnan(df['SMA_50'].iloc[-2]) else None
-                if prev_sma20 and prev_sma50:
-                    if prev_sma20 < prev_sma50 and sma20 > sma50:
-                        signals_found.append({"type": "Golden Cross", "detail": "20 SMA crossed above 50 SMA", "direction": "bullish"})
-                    elif prev_sma20 > prev_sma50 and sma20 < sma50:
-                        signals_found.append({"type": "Death Cross", "detail": "20 SMA crossed below 50 SMA", "direction": "bearish"})
-
-            # Volume spike
-            avg_vol = float(df['Volume'].tail(20).mean())
-            latest_vol = float(df['Volume'].iloc[-1])
-            if avg_vol > 0 and latest_vol > avg_vol * 2:
-                signals_found.append({"type": "Volume Spike", "detail": f"{round(latest_vol / avg_vol, 1)}x average", "direction": "neutral"})
-
-            # Breakout / Breakdown
-            high_20 = float(df['High'].tail(20).max())
-            low_20 = float(df['Low'].tail(20).min())
-            if price >= high_20 * 0.99:
-                signals_found.append({"type": "Breakout", "detail": f"Near 20-day high ₹{round(high_20, 2)}", "direction": "bullish"})
-            elif price <= low_20 * 1.01:
-                signals_found.append({"type": "Breakdown", "detail": f"Near 20-day low ₹{round(low_20, 2)}", "direction": "bearish"})
-
-            if signals_found:
-                alerts.append({
-                    "symbol": symbol,
-                    "price": price,
-                    "rsi": round(rsi, 1) if rsi else None,
-                    "signals": signals_found,
-                })
-
-        except Exception as e:
-            errors += 1
-            continue
-
-
-    return _sanitize_floats({
-        "date": datetime.now().strftime("%d %b %Y %H:%M"),
-        "scope": index_name,
-        "total_in_universe": len(tickers),
-        "scanned": scanned,
-        "errors": errors,
-        "total_alerts": len(alerts),
-        "alerts": sorted(alerts, key=lambda x: len(x["signals"]), reverse=True),
-    })
+# Abuse/cost controls (per verified uid, else per client address).
+chat_limiter = RateLimiter(limit=int(os.getenv("MV_CHAT_PER_10MIN", "15")), window_seconds=600)
+chat_daily_limiter = RateLimiter(limit=int(os.getenv("MV_CHAT_PER_DAY", "60")), window_seconds=86400)
+heavy_limiter = RateLimiter(limit=10, window_seconds=60)
+_endpoint_cache = TTLCache(max_entries=256)
 
 
 def _sanitize_floats(obj):
@@ -650,26 +58,354 @@ def _sanitize_floats(obj):
         return obj if math.isfinite(obj) else None
     if isinstance(obj, dict):
         return {k: _sanitize_floats(v) for k, v in obj.items()}
-    if isinstance(obj, list):
+    if isinstance(obj, (list, tuple)):
         return [_sanitize_floats(v) for v in obj]
     return obj
 
 
+def _num_list(series) -> list:
+    return [calc.to_float(x) for x in series]
 
+
+# --------------------------------------------------------------------------
+# Health
+# --------------------------------------------------------------------------
+
+@app.get("/")
+def root():
+    return {"status": "MarketValve API is running"}
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "service": "MarketValve API"}
+
+
+@app.get("/ready")
+def ready():
+    """Dependency status for monitoring. Contains no user data."""
+    return {"data": service.cache_stats(), "llm": llm_router.status()}
+
+
+# --------------------------------------------------------------------------
+# Market data
+# --------------------------------------------------------------------------
+
+@app.get("/market-status")
+def get_market_status():
+    st = service.market_status()
+    return {
+        "is_open": st["status"] in (SessionStatus.OPEN, SessionStatus.PRE_OPEN),
+        "status": st["label"],
+        "session": st["status"].value,
+        "trade_date": st["trade_date"],
+        "reason": st["message"] if st["status"] == SessionStatus.CLOSED or not st["verified"] else None,
+        "source": st["source"],
+        "verified": st["verified"],
+        "timestamp": calc.now_ist().isoformat(),
+    }
+
+
+@app.get("/quote/{symbol}")
+def get_quote(symbol: str):
+    try:
+        return service.get_quote(symbol).legacy_dict()
+    except service.InvalidSymbol:
+        raise HTTPException(status_code=400, detail="Invalid NSE symbol")
+    except Exception:  # noqa: BLE001
+        logger.warning("quote unavailable for %s", symbol[:24])
+        return {"status": "error", "symbol": symbol.upper()[:24], "freshness": "unavailable",
+                "message": "Quote unavailable right now. Please retry shortly."}
+
+
+@app.get("/stocks")
+def get_stocks():
+    """Nifty 50 constituents (one shared upstream call for all users)."""
+    try:
+        rows, stale = service.get_index_constituents("NIFTY 50")
+    except Exception:  # noqa: BLE001
+        logger.warning("Nifty 50 constituents unavailable")
+        return []
+    out = []
+    for r in rows:
+        pct = r["change_pct"]
+        out.append({
+            # 2.0 fields first; legacy keys below must win (old clients read
+            # "change" as the percentage string).
+            **r, "change_abs": r["change"], "stale": stale,
+            "ticker": r["symbol"], "name": r["name"],
+            "price": f"{r['last_price']:.2f}" if r["last_price"] is not None else "",
+            "change": f"{pct:.2f}" if pct is not None else "",
+            "positive": bool(pct is not None and pct >= 0),
+        })
+    return _sanitize_floats(out)
+
+
+@app.get("/indices")
+def get_indices():
+    try:
+        rows, stale = service.get_indices()
+    except Exception:  # noqa: BLE001
+        logger.warning("indices unavailable")
+        return []
+    return _sanitize_floats([{
+        **r.model_dump(mode="json"),
+        "change_abs": r.change,
+        "stale": stale,
+        # legacy keys last so they are not overwritten
+        "name": r.name,
+        "value": f"{r.last:.2f}" if r.last is not None else "",
+        "change": f"{r.change_pct:.2f}" if r.change_pct is not None else "",
+        "positive": bool(r.change_pct is not None and r.change_pct >= 0),
+    } for r in rows])
+
+
+ChartPeriod = Literal["1mo", "3mo", "6mo", "1y", "2y", "5y"]
+
+
+@app.get("/chart/{ticker}")
+def get_chart_data(ticker: str, period: ChartPeriod = "3mo"):
+    """Daily OHLCV + indicators. The current session candle, if present, is
+    marked incomplete so the UI can distinguish provisional signals."""
+    try:
+        clean = service.normalize_symbol(ticker)
+    except service.InvalidSymbol:
+        raise HTTPException(status_code=400, detail="Invalid NSE symbol")
+    try:
+        df = service.get_history(clean, period=period).copy()
+    except Exception:  # noqa: BLE001
+        logger.warning("history unavailable for %s", clean)
+        return {"error": "Price history is unavailable right now."}
+
+    quote = None
+    complete = True
+    try:
+        quote = service.get_quote(clean)
+        df, complete = service.merge_live_candle(df, quote)
+    except Exception:  # noqa: BLE001
+        pass
+
+    close = df["Close"].astype(float)
+    sma20 = ta_lib.trend.SMAIndicator(close=close, window=20).sma_indicator()
+    sma50 = ta_lib.trend.SMAIndicator(close=close, window=50).sma_indicator()
+    bb = ta_lib.volatility.BollingerBands(close=close, window=20)
+    rsi = ta_lib.momentum.RSIIndicator(close=close, window=14).rsi()
+
+    if quote is not None and quote.last_price is not None:
+        last_price, prev_close = quote.last_price, quote.previous_close
+    else:
+        valid = close.dropna()
+        last_price = float(valid.iloc[-1]) if len(valid) else None
+        prev_close = float(valid.iloc[-2]) if len(valid) > 1 else None
+    change, pct = calc.compute_change(last_price, prev_close)
+
+    return _sanitize_floats({
+        "ticker": clean,
+        "dates": [d.strftime("%Y-%m-%d") for d in df.index],
+        "lastPrice": last_price,
+        "previousClose": prev_close,
+        "change": change,
+        "changePct": pct,
+        "lastCandleComplete": complete,
+        "freshness": quote.freshness.value if quote else "end_of_day",
+        "asOf": (quote.exchange_timestamp.isoformat() if quote and quote.exchange_timestamp else None),
+        "source": "Yahoo Finance daily bars" + (" + NSE current session" if quote and quote.source == "nse_website" else ""),
+        "priceBasis": "split-adjusted, not dividend-adjusted",
+        "ohlc": {
+            "open": _num_list(df["Open"]), "high": _num_list(df["High"]),
+            "low": _num_list(df["Low"]), "close": _num_list(close),
+        },
+        "volume": [calc.to_int(x) for x in df["Volume"]],
+        "sma20": _num_list(sma20), "sma50": _num_list(sma50),
+        "bb_upper": _num_list(bb.bollinger_hband()), "bb_lower": _num_list(bb.bollinger_lband()),
+        "rsi": _num_list(rsi),
+    })
+
+
+# --------------------------------------------------------------------------
+# Radar and scanner (expensive: shared cache, rate limited)
+# --------------------------------------------------------------------------
+
+def _heavy_guard(request: Request) -> Identity:
+    ident = identify(request)
+    heavy_limiter.enforce(ident.key)
+    return ident
+
+
+@app.get("/radar")
+def get_radar(stock: str = "ALL", _: Identity = Depends(_heavy_guard)):
+    query = stock.upper().strip()[:24]
+    if query != "ALL":
+        try:
+            query = service.normalize_symbol(query)
+        except service.InvalidSymbol:
+            raise HTTPException(status_code=400, detail="Invalid NSE symbol")
+
+    def _load():
+        articles = fetch_market_news()
+        signals = detect_signals(articles, "" if query == "ALL" else query)
+        return {
+            "date": calc.now_ist().strftime("%d %b %Y"),
+            "generated_at": calc.now_ist().isoformat(),
+            "nse_deals": fetch_nse_direct_deals(query),
+            "signals": signals,
+            "total_signals": len(signals),
+            "corporate_filings": fetch_corporate_filings(query),
+            "insider_trades": fetch_insider_trades(query),
+            "quarterly_results": fetch_quarterly_results(query),
+            "management_commentary": fetch_management_commentary(query),
+        }
+
+    res = _endpoint_cache.get_or_load(f"radar:{query}", _load, ttl=300)
+    return {**res.value, "cached_age_seconds": int(res.age_seconds), "stale": res.stale}
+
+
+SCAN_INDEX = {
+    "nifty50": "NIFTY 50", "banknifty": "NIFTY BANK", "finnifty": "NIFTY FINANCIAL SERVICES",
+    "midcapnifty": "NIFTY MIDCAP 50", "nifty200": "NIFTY 200",
+}
+
+
+def _scan_symbol(symbol: str) -> dict | None:
+    df = service.get_history(symbol, period="6mo")
+    df = df.dropna(subset=["Close"])
+    if len(df) < 50:
+        return None
+    close = df["Close"].astype(float)
+    rsi_s = ta_lib.momentum.RSIIndicator(close=close, window=14).rsi()
+    macd_ind = ta_lib.trend.MACD(close=close)
+    macd_s, sig_s = macd_ind.macd(), macd_ind.macd_signal()
+    sma20, sma50 = close.rolling(20).mean(), close.rolling(50).mean()
+
+    def last2(s):
+        return calc.to_float(s.iloc[-2]), calc.to_float(s.iloc[-1])
+
+    price = round(float(close.iloc[-1]), 2)
+    rsi = calc.to_float(rsi_s.iloc[-1])
+    signals = []
+    if rsi is not None and rsi < 30:
+        signals.append({"type": "RSI Oversold", "detail": f"RSI: {rsi:.1f}", "direction": "bullish"})
+    elif rsi is not None and rsi > 70:
+        signals.append({"type": "RSI Overbought", "detail": f"RSI: {rsi:.1f}", "direction": "bearish"})
+    (pm, m), (ps, s) = last2(macd_s), last2(sig_s)
+    if None not in (pm, m, ps, s):
+        if pm < ps and m > s:
+            signals.append({"type": "MACD Bullish Cross", "detail": "MACD crossed above signal", "direction": "bullish"})
+        elif pm > ps and m < s:
+            signals.append({"type": "MACD Bearish Cross", "detail": "MACD crossed below signal", "direction": "bearish"})
+    (p20, s20), (p50, s50) = last2(sma20), last2(sma50)
+    if None not in (p20, s20, p50, s50):
+        if p20 < p50 and s20 > s50:
+            signals.append({"type": "Golden Cross", "detail": "20 SMA crossed above 50 SMA", "direction": "bullish"})
+        elif p20 > p50 and s20 < s50:
+            signals.append({"type": "Death Cross", "detail": "20 SMA crossed below 50 SMA", "direction": "bearish"})
+    # Volume vs the *previous* 20 sessions (excluding today, so a spike is not diluted by itself).
+    avg_vol = calc.to_float(df["Volume"].iloc[-21:-1].mean())
+    latest_vol = calc.to_float(df["Volume"].iloc[-1])
+    if avg_vol and latest_vol and latest_vol > avg_vol * 2:
+        signals.append({"type": "Volume Spike", "detail": f"{latest_vol / avg_vol:.1f}x 20-day average", "direction": "neutral"})
+    high_20 = float(df["High"].iloc[-21:-1].max())
+    low_20 = float(df["Low"].iloc[-21:-1].min())
+    if price > high_20:
+        signals.append({"type": "Breakout", "detail": f"Closed above prior 20-day high ₹{high_20:.2f}", "direction": "bullish"})
+    elif price < low_20:
+        signals.append({"type": "Breakdown", "detail": f"Closed below prior 20-day low ₹{low_20:.2f}", "direction": "bearish"})
+    if not signals:
+        return None
+    return {"symbol": symbol, "price": price, "rsi": round(rsi, 1) if rsi is not None else None,
+            "as_of": df.index[-1].strftime("%Y-%m-%d"), "signals": signals}
+
+
+@app.get("/scan")
+def scan_nse_universe(scope: str = "nifty200", _: Identity = Depends(_heavy_guard)):
+    """Technical scan on daily bars. Result shared by all users for 15 minutes."""
+    index_name = SCAN_INDEX.get(scope.lower(), "NIFTY 200")
+
+    def _load():
+        scope_used, note = index_name, None
+        try:
+            rows, _ = service.get_index_constituents(index_name)
+        except Exception:  # noqa: BLE001
+            # Requested universe unavailable: scan Nifty 50 instead and say so,
+            # rather than mislabelling the result as the requested index.
+            rows, _ = service.get_index_constituents("NIFTY 50")
+            scope_used = "NIFTY 50"
+            note = f"{index_name} constituents are unavailable right now; scanned NIFTY 50 instead."
+        tickers = [r["symbol"] for r in rows]
+        if not tickers:
+            raise LookupError(f"universe {index_name} unavailable")
+        alerts, errors = [], 0
+        with ThreadPoolExecutor(max_workers=4) as pool:  # bounded upstream concurrency
+            futures = {pool.submit(_scan_symbol, t): t for t in tickers}
+            for f in futures:
+                try:
+                    r = f.result(timeout=60)
+                    if r:
+                        alerts.append(r)
+                except Exception:  # noqa: BLE001
+                    errors += 1
+        return {
+            "date": calc.now_ist().strftime("%d %b %Y %H:%M IST"),
+            "scope": scope_used,
+            "requested_scope": index_name,
+            "note": note,
+            "basis": "Daily bars; signals use the latest bar, which may be the current incomplete session.",
+            "total_in_universe": len(tickers),
+            "scanned": len(tickers) - errors,
+            "errors": errors,
+            "total_alerts": len(alerts),
+            "alerts": sorted(alerts, key=lambda x: len(x["signals"]), reverse=True),
+        }
+
+    try:
+        res = _endpoint_cache.get_or_load(f"scan:{index_name}", _load, ttl=900)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=503, detail="Scanner data source unavailable. Try again later.")
+    return _sanitize_floats({**res.value, "cached_age_seconds": int(res.age_seconds), "stale": res.stale})
+
+
+# --------------------------------------------------------------------------
+# AI chat
+# --------------------------------------------------------------------------
+
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=8000)
+
+
+class Query(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+    portfolio: list[dict] = Field(default_factory=list, max_length=100)
+    history: list[ChatTurn] = Field(default_factory=list, max_length=40)
+
+
+@app.post("/chat")
+def chat(query: Query, request: Request):
+    ident = identify(request)
+    chat_limiter.enforce(ident.key)
+    chat_daily_limiter.enforce(ident.key)
+    return run_agent(query.message, query.portfolio, [t.model_dump() for t in query.history])
+
+
+# --------------------------------------------------------------------------
+# Mutual funds
+# --------------------------------------------------------------------------
 
 @app.get("/mf/search")
-async def mf_search(q: str = ""):
-    if not q:
-        return []
-    return search_mutual_funds(q)
+def mf_search(q: str = ""):
+    return search_mutual_funds(q) if q else []
+
 
 @app.get("/mf/nav/{scheme_code}")
-async def mf_nav(scheme_code: str):
+def mf_nav(scheme_code: str):
     return get_fund_nav(scheme_code)
 
+
 class MFPortfolio(BaseModel):
-    holdings: list = []
+    holdings: list[dict] = Field(default_factory=list, max_length=50)
+
 
 @app.post("/mf/analyze")
-async def mf_analyze(portfolio: MFPortfolio):
+def mf_analyze(portfolio: MFPortfolio, request: Request):
+    heavy_limiter.enforce(identify(request).key)
     return analyze_fund_portfolio(portfolio.holdings)
