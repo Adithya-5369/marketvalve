@@ -10,7 +10,7 @@ import {
   AlertCircle, BarChart3, FileText, Users, BarChart, Mic, X,
   Presentation, Phone, Target, ClipboardList, Rocket, Briefcase
 } from "lucide-react"
-import { API_BASE_URL } from "@/lib/api"
+import { apiFetch } from "@/lib/api"
 
 interface Deal {
   symbol: string
@@ -77,7 +77,7 @@ export function RadarPage({ initialStock }: { initialStock?: string }) {
     setError("")
     try {
       const stockParam = stockFilter || "ALL"
-      const res = await fetch(`${API_BASE_URL}/radar?stock=${stockParam}`)
+      const res = await apiFetch(`/radar?stock=${stockParam}`)
       if (!res.ok) throw new Error("Failed to fetch")
       const data: RadarData = await res.json()
       if (isBackground && radarData) {

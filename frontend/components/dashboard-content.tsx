@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge"
 import { Line, LineChart, ResponsiveContainer } from "recharts"
 import { ArrowDown, ArrowUp, TrendingDown, TrendingUp, Clock } from "lucide-react"
 import { fetchAllStocks } from "@/lib/stockData"
-import { API_BASE_URL } from "@/lib/api"
+import { apiFetch } from "@/lib/api"
 import { useMarketStatus } from "@/hooks/useMarketStatus"
 
 type MarketIndex = { name: string; value: number; change: number }
@@ -42,7 +42,7 @@ export function DashboardContent() {
 
   const loadIndices = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/indices`)
+      const res = await apiFetch(`/indices`)
       const data = await res.json()
       setMarketIndices(
         (Array.isArray(data) ? data : []).map((item: any) => ({

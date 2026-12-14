@@ -9,7 +9,7 @@ import {
   RefreshCw, TrendingUp, TrendingDown, Activity,
   AlertCircle, ScanLine, Zap
 } from "lucide-react"
-import { API_BASE_URL } from "@/lib/api"
+import { apiFetch } from "@/lib/api"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -62,7 +62,7 @@ export function ScannerPage() {
     setStockLoading(true)
     setStockError("")
     try {
-      const res = await fetch(`${API_BASE_URL}/scan?scope=${scope}`)
+      const res = await apiFetch(`/scan?scope=${scope}`)
       if (!res.ok) throw new Error("Scan failed")
       const result: ScanResult = await res.json()
       setStockData(result)

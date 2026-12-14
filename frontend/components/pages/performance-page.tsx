@@ -10,7 +10,7 @@ import {
   Search, TrendingUp, TrendingDown, BarChart2,
   RefreshCw, Activity, Target, Zap, ArrowUpRight, ArrowDownRight, AlertCircle
 } from "lucide-react"
-import { API_BASE_URL } from "@/lib/api"
+import { apiFetch, apiErrorMessage } from "@/lib/api"
 
 const Plot = dynamic(() => import("react-plotly.js"), { ssr: false })
 
@@ -78,8 +78,8 @@ export function PerformancePage({ initialStock }: { initialStock?: string }) {
 
     try {
       const [chartRes, aiRes] = await Promise.all([
-        fetch(`${API_BASE_URL}/chart/${t}?period=${period}`),
-        fetch(`${API_BASE_URL}/chat`, {
+        apiFetch(`/chart/${t}?period=${period}`),
+        apiFetch(`/chat`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ message: `Technical analysis of ${t}` })
@@ -87,7 +87,7 @@ export function PerformancePage({ initialStock }: { initialStock?: string }) {
       ])
 
       const chart = await chartRes.json()
-      const ai = await aiRes.json()
+      const ai = aiRes.ok ? await aiRes.json() : { response: await apiErrorMessage(aiRes) }
 
       if (chart.error) {
         setError(`Chart error: ${chart.error}`)

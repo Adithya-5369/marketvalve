@@ -1,5 +1,5 @@
 import { initializeApp } from "firebase/app"
-import { getAuth, GoogleAuthProvider, setPersistence, browserSessionPersistence } from "firebase/auth"
+import { getAuth, GoogleAuthProvider, setPersistence, browserLocalPersistence } from "firebase/auth"
 
 // Firebase config — replace with your project values from Firebase Console
 // Go to: console.firebase.google.com → Create project → Authentication → Enable Google Sign-In
@@ -15,6 +15,8 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig)
 export const auth = getAuth(app)
-setPersistence(auth, browserSessionPersistence)
+// Standard persistent sign-in (survives tab close). Users sign out explicitly;
+// the previous session-only persistence logged users out on every tab close.
+setPersistence(auth, browserLocalPersistence)
 export const googleProvider = new GoogleAuthProvider()
 export default app

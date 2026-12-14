@@ -1,10 +1,13 @@
 "use client";
 import { useState, useRef, useEffect, useCallback } from "react";
-import { API_BASE_URL } from "@/lib/api";
+import { apiFetch, apiErrorMessage } from "@/lib/api";
 import { MarketValveLogo } from "@/components/logo";
 import { Maximize2, Minimize2, ExternalLink, Briefcase, X, Send, Zap, Shield } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
-import { loadUserData } from "@/lib/firestore";
+import { loadUserData, saveUserData } from "@/lib/firestore";
+
+const CHAT_MINI_DOC = "chat_mini";
+const MAX_SAVED_MESSAGES = 100;
 import { renderTextWithSafeLinks } from "@/lib/safe-links";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -92,33 +95,22 @@ export default function AIChat() {
   // Load chat & portfolio
   useEffect(() => {
     if (!user) return;
-    const key = `mv_chat_mini_${user.uid}`;
-    const savedChat = localStorage.getItem(key);
-    if (savedChat && !hasLoadedRef.current) {
-        try { 
-            const parsed = JSON.parse(savedChat);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-                setMessages(parsed);
-                hasLoadedRef.current = true;
-            }
-        } catch {}
+    if (!hasLoadedRef.current) {
+      loadUserData(user.uid, CHAT_MINI_DOC).then(saved => {
+        if (Array.isArray(saved) && saved.length > 0) setMessages(saved);
+        hasLoadedRef.current = true;
+      });
     }
 
     loadUserData(user.uid, "portfolio_stocks").then(d => d && setPortfolio(d));
     loadUserData(user.uid, "portfolio_mf").then(d => d && setMfPortfolio(d));
   }, [user]);
 
-  // Save chat
+  // Save chat (debounced) to Firestore with a localStorage mirror
   useEffect(() => {
-    if (user && hasLoadedRef.current && messages.length > 0) {
-        const key = `mv_chat_mini_${user.uid}`;
-        localStorage.setItem(key, JSON.stringify(messages));
-    } else if (user && messages.length > 1) {
-        // First save setting the loaded flag
-        const key = `mv_chat_mini_${user.uid}`;
-        localStorage.setItem(key, JSON.stringify(messages));
-        hasLoadedRef.current = true;
-    }
+    if (!user || !hasLoadedRef.current || messages.length === 0) return;
+    const t = setTimeout(() => saveUserData(user.uid, CHAT_MINI_DOC, messages.slice(-MAX_SAVED_MESSAGES)), 800);
+    return () => clearTimeout(t);
   }, [messages, user]);
 
   useEffect(() => {
@@ -148,13 +140,13 @@ export default function AIChat() {
     ];
 
     try {
-      const res = await fetch(`${API_BASE_URL}/chat`, {
+      const res = await apiFetch("/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: msg, portfolio: fullPortfolio, history }),
       });
-      const data = await res.json();
-      const responseText = data.response?.trim() || "I apologize, but I couldn't generate a specific analysis for that query. Please try rephrasing or asking about a specific stock in your portfolio.";
+      const data = res.ok ? await res.json() : { response: await apiErrorMessage(res) };
+      const responseText = data.response?.trim() || "I couldn't produce an answer from the available data. Please rephrase or try again.";
       
       // Typewriter streaming effect
       setIsStreaming(true);
@@ -235,7 +227,7 @@ export default function AIChat() {
                   <Briefcase className="w-3 h-3 mr-1" /> Portfolio
                 </Button>
               </Link>
-              <button onClick={() => { setMessages([{ role: "assistant", content: "Hi! I'm MarketValve AI • your next-gen market intelligence assistant. I can analyze stocks with multi-step reasoning, track your portfolio, and cite all my sources. Try asking me anything!" }]); localStorage.removeItem(`mv_chat_mini_${user?.uid}`); hasLoadedRef.current = false; }} className="text-xs text-muted-foreground hover:text-foreground transition-colors px-2 py-1.5 rounded hover:bg-accent">Clear</button>
+              <button onClick={() => { setMessages([{ role: "assistant", content: "Hi! I'm MarketValve AI • your next-gen market intelligence assistant. I can analyze stocks with multi-step reasoning, track your portfolio, and cite all my sources. Try asking me anything!" }]); if (user) saveUserData(user.uid, CHAT_MINI_DOC, []); }} className="text-xs text-muted-foreground hover:text-foreground transition-colors px-2 py-1.5 rounded hover:bg-accent">Clear</button>
             </div>
           </div>
 

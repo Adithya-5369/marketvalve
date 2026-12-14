@@ -9,8 +9,11 @@ import {
   BarChart4, Search, TrendingDown, Scale, FileText, Coins
 } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
-import { loadUserData } from "@/lib/firestore"
-import { API_BASE_URL } from "@/lib/api"
+import { loadUserData, saveUserData } from "@/lib/firestore"
+import { apiFetch, apiErrorMessage } from "@/lib/api"
+
+const CHAT_DOC = "chat_main"
+const MAX_SAVED_MESSAGES = 100
 import { renderTextWithSafeLinks } from "@/lib/safe-links"
 import { MarketValveLogo } from "@/components/logo"
 import Link from "next/link"
@@ -44,6 +47,7 @@ export function AIFullPage() {
   const [loadingQuote, setLoadingQuote] = useState(0)
   const bottomRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const chatLoadedRef = useRef(false)
   const { user } = useAuth()
 
   const [rightTab, setRightTab] = useState<"stocks" | "mf">("stocks")
@@ -68,17 +72,20 @@ export function AIFullPage() {
 
   useEffect(() => {
     inputRef.current?.focus()
-    // Load chat history
+    // Load chat history: Firestore first (survives cache clears, sign-out and
+    // other devices), localStorage mirror as offline fallback.
     if (user) {
-      const saved = localStorage.getItem(`mv_chat_${user.uid}`)
-      if (saved) try { setMessages(JSON.parse(saved)) } catch {}
+      loadUserData(user.uid, CHAT_DOC).then(saved => {
+        if (Array.isArray(saved) && saved.length) setMessages(saved)
+        chatLoadedRef.current = true
+      })
     }
   }, [user])
 
   useEffect(() => {
-    if (user && messages.length > 0) {
-      localStorage.setItem(`mv_chat_${user.uid}`, JSON.stringify(messages))
-    }
+    if (!user || !chatLoadedRef.current) return
+    const t = setTimeout(() => saveUserData(user.uid, CHAT_DOC, messages.slice(-MAX_SAVED_MESSAGES)), 800)
+    return () => clearTimeout(t)
   }, [user, messages])
 
   useEffect(() => {
@@ -94,12 +101,7 @@ export function AIFullPage() {
         // Migration: convert old 'invested' to 'avg_price'
         const migrated = data.map((m: any) => {
           if (m.invested !== undefined && m.avg_price === undefined) {
-            let avg = m.units > 0 ? m.invested / m.units : 0
-            if (avg < 1) {
-              if (m.scheme_code === "120844") avg = 212.45
-              if (m.scheme_code === "122639") avg = 72.18
-              if (m.scheme_code === "119598") avg = 88.42
-            }
+            const avg = m.units > 0 ? m.invested / m.units : 0
             return { ...m, avg_price: avg }
           }
           return m
@@ -114,7 +116,7 @@ export function AIFullPage() {
     const updated = await Promise.all(
       list.map(async (h) => {
         try {
-          const r = await fetch(`${API_BASE_URL}/quote/${h.symbol}`)
+          const r = await apiFetch(`/quote/${encodeURIComponent(h.symbol)}`)
           const d = await r.json()
           if (d.status === "success" && d.price) {
             const invested = h.qty * h.avg_price
@@ -133,7 +135,7 @@ export function AIFullPage() {
     const updated = await Promise.all(
       list.map(async (m) => {
         try {
-          const r = await fetch(`${API_BASE_URL}/mf/nav/${m.scheme_code}`)
+          const r = await apiFetch(`/mf/nav/${encodeURIComponent(m.scheme_code)}`)
           const d = await r.json()
           if (d.status === "success" && d.current_nav) {
             return { ...m, nav: d.current_nav }
@@ -155,9 +157,9 @@ export function AIFullPage() {
       ...mfPortfolio.map(h => ({ ...h, symbol: h.scheme_name, type: "mutual_fund" }))
     ]
     try {
-      const r = await fetch(`${API_BASE_URL}/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: msg, portfolio: fullPortfolio, history }) })
-      const d = await r.json()
-      const responseText = d.response?.trim() || "I apologize, but I couldn't generate a specific analysis for that query. Please try rephrasing or asking about a specific stock in your portfolio."
+      const r = await apiFetch("/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: msg, portfolio: fullPortfolio, history }) })
+      const d = r.ok ? await r.json() : { response: await apiErrorMessage(r) }
+      const responseText = d.response?.trim() || "I couldn't produce an answer from the available data. Please rephrase or try again."
       
       // Typewriter streaming effect
       setIsStreaming(true)
@@ -210,7 +212,7 @@ export function AIFullPage() {
               </div>
             </div>
           </div>
-          <Button variant="ghost" size="sm" className="text-xs h-8" onClick={() => { setMessages([]); if (user) localStorage.removeItem(`mv_chat_${user.uid}`) }}><RefreshCw className="h-3 w-3 mr-1.5" /> New Chat</Button>
+          <Button variant="ghost" size="sm" className="text-xs h-8" onClick={() => { setMessages([]); if (user) saveUserData(user.uid, CHAT_DOC, []) }}><RefreshCw className="h-3 w-3 mr-1.5" /> New Chat</Button>
         </div>
 
         <div className="flex-1 overflow-y-auto chat-scroll px-4 sm:px-6 py-5">

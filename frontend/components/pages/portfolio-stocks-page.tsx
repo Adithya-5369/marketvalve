@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input"
 import { TrendingUp, Plus, Trash2, RefreshCw, Search, ArrowUp, ArrowDown } from "lucide-react"
 import { useAuth, userKey } from "@/components/auth-provider"
 import { saveUserData, loadUserData } from "@/lib/firestore"
-import { API_BASE_URL } from "@/lib/api"
+import { apiFetch } from "@/lib/api"
 
 interface StockHolding {
   symbol: string; qty: number; avg_price: number
@@ -54,7 +54,7 @@ export function PortfolioStocksPage() {
     const updated = await Promise.all(
       src.map(async (h) => {
         try {
-          const r = await fetch(`${API_BASE_URL}/quote/${h.symbol}`)
+          const r = await apiFetch(`/quote/${h.symbol}`)
           const d = await r.json()
           if (d.status === "success" && d.price) {
             const ltp = d.price

@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useCallback } from "react"
-import { API_BASE_URL } from "@/lib/api"
+import { apiFetch } from "@/lib/api"
 
 interface MarketStatus {
   isOpen: boolean
@@ -28,7 +28,7 @@ export function useMarketStatus(): MarketStatus {
 
   const fetchStatus = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/market-status`)
+      const res = await apiFetch(`/market-status`)
       if (!res.ok) throw new Error("Failed to fetch market status")
       const data = await res.json()
       setState({
