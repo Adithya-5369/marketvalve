@@ -74,11 +74,20 @@ def verify_firebase_token(token: str, *, certs: dict | None = None, project_id: 
 
 
 def client_address(request: Request) -> str:
-    # HF Spaces / Vercel sit behind a proxy; the first hop is the client. It
-    # can be spoofed, so it is only used for anonymous rate limiting.
-    fwd = request.headers.get("x-forwarded-for", "")
-    if fwd:
-        return fwd.split(",")[0].strip()[:64]
+    """Client address for anonymous rate limiting.
+
+    The left-most X-Forwarded-For entries are client-controlled and must not
+    be trusted. Each trusted proxy appends the address it saw, so with
+    MV_TRUSTED_PROXY_HOPS=N the real client is the N-th entry from the right.
+    N=0 (default when not behind a proxy) ignores the header entirely.
+    """
+    try:
+        hops = int(os.getenv("MV_TRUSTED_PROXY_HOPS", "1"))
+    except ValueError:
+        hops = 1
+    fwd = [p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]
+    if hops > 0 and len(fwd) >= hops:
+        return fwd[-hops][:64]
     return request.client.host if request.client else "unknown"
 
 
@@ -102,9 +111,10 @@ class RateLimiter:
     """Sliding-window limiter, in-process. Good for a single instance; a
     multi-instance deployment needs a shared store (see docs/SCALABILITY.md)."""
 
-    def __init__(self, limit: int, window_seconds: float, clock=time.monotonic):
+    def __init__(self, limit: int, window_seconds: float, clock=time.monotonic, max_keys: int = 20_000):
         self.limit = limit
         self.window = window_seconds
+        self.max_keys = max_keys
         self._hits: dict[str, deque] = {}
         self._lock = threading.Lock()
         self._clock = clock
@@ -118,10 +128,19 @@ class RateLimiter:
             if len(q) >= self.limit:
                 return False, self.window - (now - q[0])
             q.append(now)
-            if len(self._hits) > 50_000:  # bound memory under abuse
-                for k in [k for k, v in self._hits.items() if not v][:10_000]:
-                    self._hits.pop(k, None)
+            if len(self._hits) > self.max_keys:
+                self._evict(now)
             return True, 0.0
+
+    def _evict(self, now: float) -> None:
+        """Drop keys with no hit inside the window; if still over the hard cap,
+        drop the keys whose latest hit is oldest. Caller holds the lock."""
+        for k in [k for k, q in self._hits.items() if not q or now - q[-1] >= self.window]:
+            del self._hits[k]
+        excess = len(self._hits) - self.max_keys
+        if excess > 0:
+            for k in sorted(self._hits, key=lambda k: self._hits[k][-1])[:excess]:
+                del self._hits[k]
 
     def enforce(self, key: str) -> None:
         ok, retry = self.check(key)

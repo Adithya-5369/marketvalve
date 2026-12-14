@@ -63,3 +63,29 @@ def test_rate_limiter_window():
     assert rl.check("b")[0]          # independent keys
     t[0] = 10.1
     assert rl.check("a")[0]
+
+
+def test_rate_limiter_bounded_state():
+    t = [0.0]
+    rl = RateLimiter(limit=5, window_seconds=10, clock=lambda: t[0], max_keys=100)
+    for i in range(1000):
+        t[0] += 0.001
+        rl.check(f"k{i}")
+    assert len(rl._hits) <= 101
+
+
+def test_client_address_ignores_spoofed_leftmost(monkeypatch):
+    from types import SimpleNamespace
+    from security.auth import client_address
+    req = SimpleNamespace(headers={"x-forwarded-for": "6.6.6.6, 1.2.3.4"}, client=SimpleNamespace(host="10.0.0.1"))
+    monkeypatch.setenv("MV_TRUSTED_PROXY_HOPS", "1")
+    assert client_address(req) == "1.2.3.4"
+    monkeypatch.setenv("MV_TRUSTED_PROXY_HOPS", "0")
+    assert client_address(req) == "10.0.0.1"
+
+
+def test_portfolio_context_is_bounded():
+    from agents.market_agent import _portfolio_context
+    ctx, names = _portfolio_context([{"symbol": "X" * 500, "qty": "1" * 10000, "avg_price": "y"}] * 100)
+    assert len(ctx) < 5000 and len(names) <= 50
+    assert "?" in ctx  # non-numeric values are not passed through

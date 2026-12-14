@@ -85,19 +85,33 @@ def _fence(tool_name: str, text: str) -> str:
     return f'<tool_data tool="{tool_name}">\n{text}\n</tool_data>'
 
 
+MAX_PORTFOLIO_CHARS = 4000
+
+
+def _num(v) -> str:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return "?"
+    return f"{f:.4g}" if abs(f) < 1e12 else "?"
+
+
 def _portfolio_context(portfolio: list | None) -> tuple[str, list[str]]:
     if not portfolio:
         return "", []
-    lines, names = [], []
+    lines, names, used = [], [], 0
     for h in portfolio[:50]:
         if not isinstance(h, dict):
             continue
-        sym = str(h.get("symbol") or h.get("scheme_name") or "")[:80]
-        qty = h.get("qty", h.get("units", ""))
-        avg = h.get("avg_price", h.get("invested", ""))
-        if sym:
-            names.append(sym)
-            lines.append(f"{sym}: {qty} @ {avg}")
+        sym = re.sub(r"[^\w &().,\-]", "",str(h.get("symbol") or h.get("scheme_name") or ""))[:80]
+        qty = _num(h.get("qty", h.get("units")))
+        avg = _num(h.get("avg_price", h.get("invested")))
+        line = f"{sym}: {qty} @ {avg}"
+        if not sym or used + len(line) > MAX_PORTFOLIO_CHARS:
+            continue
+        used += len(line) + 1
+        names.append(sym)
+        lines.append(line)
     if not lines:
         return "", []
     ctx = ("\n\n<user_holdings>\n" + "\n".join(lines) +
