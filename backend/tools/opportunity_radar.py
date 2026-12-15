@@ -7,8 +7,9 @@ from bs4 import BeautifulSoup
 from datetime import datetime
 from dotenv import load_dotenv
 from langchain_core.tools import tool
-from langchain_openai import ChatOpenAI
 from langchain_core.messages import SystemMessage, HumanMessage
+
+from agents import llm_router
 
 load_dotenv()
 
@@ -24,13 +25,9 @@ NEWS_FEEDS = [
 
 
 
-def _get_sentiment_llm():
-    return ChatOpenAI(
-        model="sarvam-30b",
-        api_key=os.getenv("SARVAM_API_KEY"),
-        base_url="https://api.sarvam.ai/v1",
-        temperature=0,
-    )
+def _sentiment_invoke(messages):
+    # Public headlines only (no user data), so any free provider may answer.
+    return llm_router.invoke(messages, tools=None, private_context=False)
 
 SENTIMENT_PROMPT = """You are a financial sentiment analyst for the Indian stock market.
 Analyze each news headline and return a JSON array with one object per headline.
@@ -87,8 +84,7 @@ def _analyze_sentiment_batch(headlines: list[str]) -> list[dict]:
     numbered = "\n".join(f"{i}. {h}" for i, h in enumerate(headlines))
 
     try:
-        llm = _get_sentiment_llm()
-        response = llm.invoke([
+        response = _sentiment_invoke([
             SystemMessage(content=SENTIMENT_PROMPT),
             HumanMessage(content=f"Analyze these {len(headlines)} headlines:\n\n{numbered}"),
         ])
