@@ -10,6 +10,7 @@ const CHAT_MINI_DOC = "chat_mini";
 const MAX_SAVED_MESSAGES = 100;
 import { renderTextWithSafeLinks } from "@/lib/safe-links";
 import Link from "next/link";
+import { DISCLAIMER_SHORT } from "@/lib/features";
 import { Button } from "@/components/ui/button";
 
 const SUGGESTIONS = [
@@ -283,12 +284,12 @@ export default function AIChat() {
 
           <div className="shrink-0 px-3 py-3 border-t border-border bg-background">
             <div className="flex items-center gap-2 rounded-xl px-3 py-2 bg-muted border border-border">
-              <input ref={inputRef} className="flex-1 bg-transparent text-sm text-foreground focus:outline-none" placeholder="Ask about any NSE stock..." value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !loading && !isStreaming && sendMessage()} disabled={loading || isStreaming} />
+              <input ref={inputRef} className="flex-1 bg-transparent text-sm text-foreground focus:outline-none" placeholder={user ? "Ask about any NSE stock..." : "Sign in to use the AI assistant"} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !loading && !isStreaming && sendMessage()} disabled={!user || loading || isStreaming} />
               <button onClick={() => sendMessage()} disabled={loading || isStreaming || !input.trim()} className={`w-8 h-8 rounded-lg flex items-center justify-center transition-all ${input.trim() && !loading && !isStreaming ? "bg-primary text-primary-foreground hover:scale-105" : "bg-muted-foreground/10 text-muted-foreground"}`}>
                 <Send className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-center text-[9px] text-muted-foreground mt-2">Reasoning • Portfolio-aware • Source-cited • Sarvam AI</p>
+            <p className="text-center text-[9px] leading-snug text-muted-foreground mt-2">{DISCLAIMER_SHORT}</p>
           </div>
         </div>
       )}

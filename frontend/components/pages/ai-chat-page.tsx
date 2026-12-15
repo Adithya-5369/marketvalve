@@ -17,6 +17,7 @@ const MAX_SAVED_MESSAGES = 100
 import { renderTextWithSafeLinks } from "@/lib/safe-links"
 import { MarketValveLogo } from "@/components/logo"
 import Link from "next/link"
+import { DISCLAIMER_SHORT } from "@/lib/features"
 
 const SUGGESTIONS = [
   { text: "Full analysis of RELIANCE", icon: <BarChart4 className="h-4 w-4 text-blue-500" /> },
@@ -302,10 +303,10 @@ export function AIFullPage() {
         <div className="shrink-0 px-6 py-4 border-t border-border bg-background/80 backdrop-blur-sm">
           <div className="max-w-3xl mx-auto">
             <div className="flex items-center gap-3 rounded-2xl px-4 py-3 bg-muted/50 border border-border focus-within:border-primary/40 focus-within:shadow-sm focus-within:shadow-primary/10 transition-all duration-200">
-              <input ref={inputRef} className="flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none" placeholder="Ask about stocks, mutual funds, or market signals..." value={input} onChange={e => setInput(e.target.value)} onKeyDown={e => e.key === "Enter" && !loading && !isStreaming && sendMessage()} disabled={loading || isStreaming} />
+              <input ref={inputRef} className="flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none" placeholder={user ? "Ask about stocks, mutual funds, or market signals..." : "Sign in to use the AI assistant"} value={input} onChange={e => setInput(e.target.value)} onKeyDown={e => e.key === "Enter" && !loading && !isStreaming && sendMessage()} disabled={!user || loading || isStreaming} />
               <Button size="icon" onClick={() => sendMessage()} disabled={loading || isStreaming || !input.trim()} className="shrink-0 h-9 w-9 rounded-xl bg-gradient-to-r from-primary to-primary/80 hover:shadow-md hover:shadow-primary/20 transition-all"><Send className="h-4 w-4" /></Button>
             </div>
-            <div className="flex items-center justify-center gap-3 mt-2 text-[10px] text-muted-foreground"><span>Sarvam AI</span><span>•</span><span>NSE India</span><span>•</span><span>MFAPI</span><span>•</span><span>Yahoo Finance</span></div>
+            <p className="mt-2 text-center text-[10px] leading-snug text-muted-foreground">{DISCLAIMER_SHORT}</p>
           </div>
         </div>
       </div>

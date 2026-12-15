@@ -7,6 +7,8 @@ import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { Settings, User, Moon, Sun, Monitor, Shield, LogOut, Edit2 } from "lucide-react"
 import { useTheme } from "next-themes"
+import { RiskDisclaimer } from "@/components/risk-disclaimer"
+import { useFeatures } from "@/lib/features"
 import { updateProfile } from "firebase/auth"
 
 let useAuth: any = () => ({ user: null, logout: () => {} })
@@ -15,6 +17,7 @@ try { useAuth = require("@/components/auth-provider").useAuth } catch {}
 export function SettingsPage() {
   const { user, logout } = useAuth()
   const { theme, setTheme } = useTheme()
+  const features = useFeatures()
   const [isEditingName, setIsEditingName] = useState(false)
   const [newName, setNewName] = useState("")
   const [isUpdating, setIsUpdating] = useState(false)
@@ -182,6 +185,19 @@ export function SettingsPage() {
               <LogOut className="h-3.5 w-3.5 mr-1.5" /> Sign Out
             </Button>
           </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Risk disclosure</CardTitle>
+          <CardDescription>
+            Deployment mode: {features.loaded ? features.mode : "checking..."}
+            {features.loaded && features.mode === "private" && " (experimental features enabled for private use)"}
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <RiskDisclaimer variant="full" />
         </CardContent>
       </Card>
     </div>

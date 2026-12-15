@@ -10,7 +10,8 @@ import {
   AlertCircle, BarChart3, FileText, Users, BarChart, Mic, X,
   Presentation, Phone, Target, ClipboardList, Rocket, Briefcase
 } from "lucide-react"
-import { apiFetch } from "@/lib/api"
+import { apiErrorMessage, apiFetch } from "@/lib/api"
+import { RiskDisclaimer } from "@/components/risk-disclaimer"
 
 interface Deal {
   symbol: string
@@ -62,6 +63,7 @@ export function RadarPage({ initialStock }: { initialStock?: string }) {
   const [deals, setDeals] = useState<Deal[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
+  const [disabled, setDisabled] = useState(false)
   const [lastRefresh, setLastRefresh] = useState<Date>(new Date())
   const [isMounted, setIsMounted] = useState(false)
 
@@ -78,7 +80,14 @@ export function RadarPage({ initialStock }: { initialStock?: string }) {
     try {
       const stockParam = stockFilter || "ALL"
       const res = await apiFetch(`/radar?stock=${stockParam}`)
-      if (!res.ok) throw new Error("Failed to fetch")
+      if (res.status === 404) {
+        setDisabled(true)
+        return
+      }
+      if (!res.ok) {
+        if (!isBackground) setError(await apiErrorMessage(res))
+        return
+      }
       const data: RadarData = await res.json()
       if (isBackground && radarData) {
         // Merge: keep existing + add any new signals not already present
@@ -115,6 +124,20 @@ export function RadarPage({ initialStock }: { initialStock?: string }) {
   const qResults = radarData?.quarterly_results || []
   const commentary = radarData?.management_commentary || []
 
+  if (disabled) {
+    return (
+      <div className="space-y-6">
+        <h1 className="text-3xl font-bold tracking-tight">Opportunity Radar</h1>
+        <Card>
+          <CardContent className="py-12 text-center text-sm text-muted-foreground">
+            Opportunity Radar is turned off in this deployment. It relies on NSE website data whose terms
+            allow personal use only, so it is available in private experimental mode.
+          </CardContent>
+        </Card>
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -147,6 +170,8 @@ export function RadarPage({ initialStock }: { initialStock?: string }) {
           </Button>
         </div>
       </div>
+
+      <RiskDisclaimer note="Deals, filings and insider trades are disclosures, not signals to trade." />
 
       {/* Stats */}
       <div className="grid grid-cols-3 md:grid-cols-5 gap-3">

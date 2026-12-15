@@ -23,10 +23,10 @@ export async function apiFetch(path: string, init: RequestInit = {}): Promise<Re
 /** Human-readable message for a failed API response. */
 export async function apiErrorMessage(res: Response): Promise<string> {
   if (res.status === 429) return "You've reached the usage limit for now. Please wait a few minutes and try again."
-  if (res.status === 401) return "Your session has expired. Please sign in again."
   try {
     const body = await res.json()
     if (typeof body?.detail === "string") return body.detail
   } catch {}
+  if (res.status === 401) return "Please sign in again to continue."
   return "The MarketValve service is unavailable right now. Please try again shortly."
 }

@@ -11,6 +11,7 @@ import {
   RefreshCw, Activity, Target, Zap, ArrowUpRight, ArrowDownRight, AlertCircle
 } from "lucide-react"
 import { apiFetch, apiErrorMessage } from "@/lib/api"
+import { RiskDisclaimer } from "@/components/risk-disclaimer"
 
 const Plot = dynamic(() => import("react-plotly.js"), { ssr: false })
 
@@ -46,6 +47,7 @@ export function PerformancePage({ initialStock }: { initialStock?: string }) {
   const [chartData, setChartData] = useState<ChartData | null>(null)
   const [analysis, setAnalysis] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [analysisLoading, setAnalysisLoading] = useState(false)
   const [period, setPeriod] = useState("3mo")
   const [showSMA, setShowSMA] = useState(true)
   const [showBB, setShowBB] = useState(true)
@@ -77,28 +79,41 @@ export function PerformancePage({ initialStock }: { initialStock?: string }) {
     setError(null)
 
     try {
-      const [chartRes, aiRes] = await Promise.all([
-        apiFetch(`/chart/${t}?period=${period}`),
-        apiFetch(`/chat`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: `Technical analysis of ${t}` })
-        })
-      ])
-
+      // The AI write-up costs free-tier LLM quota, so it runs only when the
+      // user asks for it (requestAnalysis), not on every chart load.
+      const chartRes = await apiFetch(`/chart/${t}?period=${period}`)
+      if (!chartRes.ok) {
+        setError(await apiErrorMessage(chartRes))
+        return
+      }
       const chart = await chartRes.json()
-      const ai = aiRes.ok ? await aiRes.json() : { response: await apiErrorMessage(aiRes) }
-
       if (chart.error) {
         setError(`Chart error: ${chart.error}`)
       } else {
         setChartData(chart)
       }
-      setAnalysis(ai.response)
     } catch {
       setError("Failed to connect to MarketValve API.")
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function requestAnalysis() {
+    if (!ticker) return
+    setAnalysisLoading(true)
+    try {
+      const res = await apiFetch(`/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: `Technical analysis of ${ticker}` }),
+      })
+      const ai = res.ok ? await res.json() : { response: await apiErrorMessage(res) }
+      setAnalysis(ai.response)
+    } catch {
+      setAnalysis("Unable to reach the MarketValve AI service right now.")
+    } finally {
+      setAnalysisLoading(false)
     }
   }
 
@@ -244,7 +259,6 @@ export function PerformancePage({ initialStock }: { initialStock?: string }) {
             <div className="flex justify-center gap-6 mt-6 text-xs text-muted-foreground">
               <span className="flex items-center gap-1.5 animate-pulse"><Activity className="h-3.5 w-3.5 text-cyan-500" />Fetching OHLCV</span>
               <span className="flex items-center gap-1.5 animate-pulse" style={{ animationDelay: '0.3s' }}><BarChart2 className="h-3.5 w-3.5 text-blue-500" />Computing RSI</span>
-              <span className="flex items-center gap-1.5 animate-pulse" style={{ animationDelay: '0.6s' }}><Zap className="h-3.5 w-3.5 text-amber-500" />AI Analysis</span>
             </div>
             <p className="text-[11px] text-muted-foreground/60 italic mt-5 max-w-md mx-auto transition-opacity duration-500">
               "The stock market is filled with individuals who know the price of everything, but the value of nothing." — Philip Fisher
@@ -597,7 +611,20 @@ export function PerformancePage({ initialStock }: { initialStock?: string }) {
         </Card>
       )}
 
-      {/* AI Analysis */}
+      {/* AI Analysis (on request) */}
+      {chartData && !loading && !analysis && (
+        <Card className="border-primary/10">
+          <CardContent className="flex flex-col items-start gap-3 py-5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="text-sm text-muted-foreground">
+              Get an AI write-up of these indicators, with each signal&apos;s historical evidence on this stock.
+            </div>
+            <Button onClick={requestAnalysis} disabled={analysisLoading} className="shrink-0">
+              <Zap className="mr-2 h-4 w-4" />
+              {analysisLoading ? "Analysing..." : "Explain with AI"}
+            </Button>
+          </CardContent>
+        </Card>
+      )}
       {analysis && !loading && (
         <Card className="border-primary/10">
           <CardHeader className="pb-3">
@@ -607,12 +634,13 @@ export function PerformancePage({ initialStock }: { initialStock?: string }) {
               </div>
               AI Pattern Analysis
             </CardTitle>
-            <CardDescription>Powered by Sarvam AI • Real-time technical intelligence</CardDescription>
+            <CardDescription>Explains computed indicators; numbers come from daily bars, not from the AI model</CardDescription>
           </CardHeader>
           <CardContent>
             <div className="bg-muted/50 rounded-xl p-5 text-sm leading-relaxed whitespace-pre-wrap border border-border/50">
               {analysis}
             </div>
+            <RiskDisclaimer className="mt-3" />
           </CardContent>
         </Card>
       )}

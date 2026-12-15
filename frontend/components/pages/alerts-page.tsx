@@ -10,7 +10,8 @@ import {
   RefreshCw, TrendingUp, TrendingDown, Minus,
   AlertCircle, Newspaper, X
 } from "lucide-react"
-import { apiFetch } from "@/lib/api"
+import { apiErrorMessage, apiFetch } from "@/lib/api"
+import { RiskDisclaimer } from "@/components/risk-disclaimer"
 
 interface Signal {
   title: string
@@ -52,7 +53,14 @@ export function AlertsPage({ initialStock }: { initialStock?: string }) {
     try {
       const stockParam = stockFilter || "ALL"
       const res = await apiFetch(`/radar?stock=${stockParam}`)
-      if (!res.ok) throw new Error("Failed to fetch")
+      if (!res.ok) {
+        if (!isBackground) {
+          setError(res.status === 404
+            ? "Market Signals is turned off in this deployment (it uses NSE website data allowed for personal use only)."
+            : await apiErrorMessage(res))
+        }
+        return
+      }
       const data: RadarData = await res.json()
       if (isBackground && radarData) {
         // Merge: add only new signals not already present
@@ -93,7 +101,7 @@ export function AlertsPage({ initialStock }: { initialStock?: string }) {
             Market Signals
           </h1>
           <CardDescription className="flex flex-wrap items-center gap-1.5 pt-1">
-            AI-powered sentiment analysis from ET Markets • powered by Sarvam AI
+            AI-classified sentiment of ET Markets headlines • experimental, may misread headlines
           </CardDescription>
           {stockFilter && (
             <div className="flex items-center gap-2 mt-1">
@@ -139,6 +147,8 @@ export function AlertsPage({ initialStock }: { initialStock?: string }) {
       </div>
 
       {/* Error */}
+      <RiskDisclaimer note="Headline sentiment is machine-classified and experimental." />
+
       {error && (
         <div className="flex items-center gap-2 text-sm text-destructive p-4 rounded-lg border border-destructive/20 bg-destructive/5">
           <AlertCircle className="h-4 w-4" /> {error}

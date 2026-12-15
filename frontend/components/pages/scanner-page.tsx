@@ -9,20 +9,34 @@ import {
   RefreshCw, TrendingUp, TrendingDown, Activity,
   AlertCircle, ScanLine, Zap
 } from "lucide-react"
-import { apiFetch } from "@/lib/api"
+import { apiErrorMessage, apiFetch } from "@/lib/api"
+import { useFeatures } from "@/lib/features"
+import { RiskDisclaimer } from "@/components/risk-disclaimer"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
+interface HorizonEvidence {
+  events?: number
+  mean_return_pct?: number | null
+  hit_rate_pct?: number | null
+  confidence?: string
+}
+
 interface Signal {
+  key?: string
   type: string
   detail: string
   direction: string
+  evidence?: Record<string, HorizonEvidence>
+  evidence_summary?: string
 }
 
 interface StockAlert {
   symbol: string
   price: number
   rsi: number | null
+  as_of?: string
+  confirmed?: boolean
   signals: Signal[]
 }
 
@@ -34,6 +48,8 @@ interface ScanResult {
   errors: number
   total_alerts: number
   alerts: StockAlert[]
+  methodology?: string
+  note?: string
 }
 
 
@@ -48,7 +64,8 @@ const STOCK_SCOPES = [
 
 export function ScannerPage() {
   const router = useRouter()
-
+  const { flags } = useFeatures()
+  const showDirection = flags.directional_signals
 
   // Stock scanner state
   const [stockData, setStockData] = useState<ScanResult | null>(null)
@@ -63,11 +80,14 @@ export function ScannerPage() {
     setStockError("")
     try {
       const res = await apiFetch(`/scan?scope=${scope}`)
-      if (!res.ok) throw new Error("Scan failed")
+      if (!res.ok) {
+        setStockError(await apiErrorMessage(res))
+        return
+      }
       const result: ScanResult = await res.json()
       setStockData(result)
     } catch {
-      setStockError("Unable to run scan. Make sure the backend is running.")
+      setStockError("Unable to run scan. The MarketValve service is unreachable right now.")
     } finally {
       setStockLoading(false)
     }
@@ -84,9 +104,11 @@ export function ScannerPage() {
       <div className="flex flex-col gap-1">
         <h1 className="text-3xl font-bold tracking-tight">Universe Scanner</h1>
         <p className="text-muted-foreground">
-          Scans entire NSE universe for breakouts, reversals, divergences & volume spikes
+          Rule-based technical signals on daily bars: breakouts, crossovers, RSI extremes and volume spikes
         </p>
       </div>
+
+      <RiskDisclaimer note="Signals are mechanical rules, not recommendations; the latest bar may be an unfinished session." />
 
       {/* ── STOCK SCANNER ── */}
       <div className="space-y-6">
@@ -157,7 +179,12 @@ export function ScannerPage() {
 
         {stockData && !stockLoading && (
           <>
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+            {stockData.note && (
+              <div className="flex items-center gap-2 text-xs text-muted-foreground p-3 rounded-lg border">
+                <AlertCircle className="h-4 w-4 shrink-0" /> {stockData.note}
+              </div>
+            )}
+            <div className={`grid grid-cols-2 gap-3 ${showDirection ? "md:grid-cols-5" : "md:grid-cols-3"}`}>
               <Card><CardContent className="pt-4 pb-3 text-center">
                 <div className="text-xs text-muted-foreground mb-1">Scope</div>
                 <div className="text-sm font-bold">{stockData.scope}</div>
@@ -170,14 +197,18 @@ export function ScannerPage() {
                 <div className="text-xs text-muted-foreground mb-1">Signals</div>
                 <div className="text-2xl font-bold">{stockData.total_alerts}</div>
               </CardContent></Card>
-              <Card className="border-green-500/20"><CardContent className="pt-4 pb-3 text-center">
-                <div className="text-xs text-muted-foreground mb-1">Bullish</div>
-                <div className="text-2xl font-bold text-green-500">{bullish.length}</div>
-              </CardContent></Card>
-              <Card className="border-red-500/20"><CardContent className="pt-4 pb-3 text-center">
-                <div className="text-xs text-muted-foreground mb-1">Bearish</div>
-                <div className="text-2xl font-bold text-red-500">{bearish.length}</div>
-              </CardContent></Card>
+              {showDirection && (
+                <>
+                  <Card className="border-green-500/20"><CardContent className="pt-4 pb-3 text-center">
+                    <div className="text-xs text-muted-foreground mb-1">Bullish rules</div>
+                    <div className="text-2xl font-bold text-green-500">{bullish.length}</div>
+                  </CardContent></Card>
+                  <Card className="border-red-500/20"><CardContent className="pt-4 pb-3 text-center">
+                    <div className="text-xs text-muted-foreground mb-1">Bearish rules</div>
+                    <div className="text-2xl font-bold text-red-500">{bearish.length}</div>
+                  </CardContent></Card>
+                </>
+              )}
             </div>
 
             <Card>
@@ -206,14 +237,20 @@ export function ScannerPage() {
                       >
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-3">
-                            <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${alert.signals.some(s => s.direction === "bullish") ? "bg-green-500/10" : "bg-red-500/10"
-                              }`}>
-                              {alert.signals.some(s => s.direction === "bullish") ? (
-                                <TrendingUp className="h-4 w-4 text-green-500" />
-                              ) : (
-                                <TrendingDown className="h-4 w-4 text-red-500" />
-                              )}
-                            </div>
+                            {showDirection ? (
+                              <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${alert.signals.some(s => s.direction === "bullish") ? "bg-green-500/10" : "bg-red-500/10"
+                                }`}>
+                                {alert.signals.some(s => s.direction === "bullish") ? (
+                                  <TrendingUp className="h-4 w-4 text-green-500" />
+                                ) : (
+                                  <TrendingDown className="h-4 w-4 text-red-500" />
+                                )}
+                              </div>
+                            ) : (
+                              <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-muted">
+                                <Activity className="h-4 w-4 text-muted-foreground" />
+                              </div>
+                            )}
                             <div>
                               <div className="flex items-center gap-2">
                                 <span className="font-semibold">{alert.symbol}</span>
@@ -222,6 +259,18 @@ export function ScannerPage() {
                                   <Badge variant="outline" className="text-[10px] px-1.5 py-0">
                                     RSI {alert.rsi}
                                   </Badge>
+                                )}
+                                {alert.confirmed === false && (
+                                  <Badge
+                                    variant="outline"
+                                    className="text-[10px] px-1.5 py-0 border-amber-500/40 text-amber-600"
+                                    title="Based on today's unfinished daily bar; the signal can disappear by the close."
+                                  >
+                                    provisional
+                                  </Badge>
+                                )}
+                                {alert.as_of && (
+                                  <span className="text-[10px] text-muted-foreground">bar {alert.as_of}</span>
                                 )}
                               </div>
                             </div>
@@ -232,19 +281,35 @@ export function ScannerPage() {
                           {alert.signals.map((sig, j) => (
                             <Badge
                               key={j}
-                              variant={sig.direction === "bullish" ? "default" : sig.direction === "bearish" ? "destructive" : "secondary"}
+                              variant={!showDirection ? "secondary" : sig.direction === "bullish" ? "default" : sig.direction === "bearish" ? "destructive" : "secondary"}
                               className="text-[10px]"
                             >
                               {sig.type}: {sig.detail}
                             </Badge>
                           ))}
                         </div>
+                        {alert.signals.some(s => s.evidence_summary) && (
+                          <ul className="mt-2 ml-11 space-y-0.5 text-[11px] text-muted-foreground">
+                            {alert.signals.filter(s => s.evidence_summary).map((sig, j) => (
+                              <li key={j}>
+                                <span className="font-medium text-foreground">{sig.type}</span>, past occurrences on this stock: {sig.evidence_summary}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
                       </div>
                     ))}
                   </div>
                 )}
               </CardContent>
             </Card>
+
+            {stockData.methodology && (
+              <details className="rounded-lg border p-3 text-xs text-muted-foreground">
+                <summary className="cursor-pointer font-medium text-foreground">How the historical evidence is computed</summary>
+                <p className="mt-2 leading-relaxed whitespace-pre-line">{stockData.methodology}</p>
+              </details>
+            )}
           </>
         )}
       </div>
