@@ -18,7 +18,9 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+import features
 from agents import llm_router
+from analytics import signals as signals_mod
 from agents.market_agent import run_agent
 from marketdata import calc, service
 from marketdata.resilience import TTLCache
@@ -85,6 +87,12 @@ def health():
 def ready():
     """Dependency status for monitoring. Contains no user data."""
     return {"data": service.cache_stats(), "llm": llm_router.status()}
+
+
+@app.get("/features")
+def get_features():
+    """Feature flags and disclaimer text for the frontend."""
+    return features.snapshot()
 
 
 # --------------------------------------------------------------------------
@@ -234,6 +242,8 @@ def _heavy_guard(request: Request) -> Identity:
 
 @app.get("/radar")
 def get_radar(stock: str = "ALL", _: Identity = Depends(_heavy_guard)):
+    if not features.enabled("opportunity_radar"):
+        raise HTTPException(status_code=404, detail="Opportunity Radar is disabled in this deployment.")
     query = stock.upper().strip()[:24]
     if query != "ALL":
         try:
@@ -257,7 +267,8 @@ def get_radar(stock: str = "ALL", _: Identity = Depends(_heavy_guard)):
         }
 
     res = _endpoint_cache.get_or_load(f"radar:{query}", _load, ttl=300)
-    return {**res.value, "cached_age_seconds": int(res.age_seconds), "stale": res.stale}
+    return {**res.value, "cached_age_seconds": int(res.age_seconds), "stale": res.stale,
+            "disclaimer": features.DISCLAIMER_SHORT}
 
 
 SCAN_INDEX = {
@@ -266,54 +277,67 @@ SCAN_INDEX = {
 }
 
 
+def _bar_confirmed(df) -> bool:
+    """False when the last daily bar is today's still-running session."""
+    last = df.index[-1]
+    last_date = (last.tz_convert(calc.IST) if getattr(last, "tzinfo", None) else last).date()
+    status = service.market_status()["status"]
+    return not (last_date == calc.now_ist().date() and status in (SessionStatus.OPEN, SessionStatus.PRE_OPEN))
+
+
+def _signal_payload(df, sig, *, with_direction: bool, with_evidence: bool) -> dict:
+    item = {"key": sig.key, "type": sig.label, "detail": sig.describe,
+            "direction": sig.direction if with_direction else "neutral"}
+    if with_evidence:
+        ev = signals_mod.evidence(df, sig.key)
+        item["evidence"] = ev["horizons"]
+        item["evidence_summary"] = signals_mod.summarize_evidence(ev)
+    return item
+
+
 def _scan_symbol(symbol: str) -> dict | None:
-    df = service.get_history(symbol, period="6mo")
-    df = df.dropna(subset=["Close"])
-    if len(df) < 50:
+    df = service.get_history(symbol, period="2y").dropna(subset=["Close"])
+    if len(df) < 60:
         return None
-    close = df["Close"].astype(float)
-    rsi_s = ta_lib.momentum.RSIIndicator(close=close, window=14).rsi()
-    macd_ind = ta_lib.trend.MACD(close=close)
-    macd_s, sig_s = macd_ind.macd(), macd_ind.macd_signal()
-    sma20, sma50 = close.rolling(20).mean(), close.rolling(50).mean()
-
-    def last2(s):
-        return calc.to_float(s.iloc[-2]), calc.to_float(s.iloc[-1])
-
-    price = round(float(close.iloc[-1]), 2)
-    rsi = calc.to_float(rsi_s.iloc[-1])
-    signals = []
-    if rsi is not None and rsi < 30:
-        signals.append({"type": "RSI Oversold", "detail": f"RSI: {rsi:.1f}", "direction": "bullish"})
-    elif rsi is not None and rsi > 70:
-        signals.append({"type": "RSI Overbought", "detail": f"RSI: {rsi:.1f}", "direction": "bearish"})
-    (pm, m), (ps, s) = last2(macd_s), last2(sig_s)
-    if None not in (pm, m, ps, s):
-        if pm < ps and m > s:
-            signals.append({"type": "MACD Bullish Cross", "detail": "MACD crossed above signal", "direction": "bullish"})
-        elif pm > ps and m < s:
-            signals.append({"type": "MACD Bearish Cross", "detail": "MACD crossed below signal", "direction": "bearish"})
-    (p20, s20), (p50, s50) = last2(sma20), last2(sma50)
-    if None not in (p20, s20, p50, s50):
-        if p20 < p50 and s20 > s50:
-            signals.append({"type": "Golden Cross", "detail": "20 SMA crossed above 50 SMA", "direction": "bullish"})
-        elif p20 > p50 and s20 < s50:
-            signals.append({"type": "Death Cross", "detail": "20 SMA crossed below 50 SMA", "direction": "bearish"})
-    # Volume vs the *previous* 20 sessions (excluding today, so a spike is not diluted by itself).
-    avg_vol = calc.to_float(df["Volume"].iloc[-21:-1].mean())
-    latest_vol = calc.to_float(df["Volume"].iloc[-1])
-    if avg_vol and latest_vol and latest_vol > avg_vol * 2:
-        signals.append({"type": "Volume Spike", "detail": f"{latest_vol / avg_vol:.1f}x 20-day average", "direction": "neutral"})
-    high_20 = float(df["High"].iloc[-21:-1].max())
-    low_20 = float(df["Low"].iloc[-21:-1].min())
-    if price > high_20:
-        signals.append({"type": "Breakout", "detail": f"Closed above prior 20-day high ₹{high_20:.2f}", "direction": "bullish"})
-    elif price < low_20:
-        signals.append({"type": "Breakdown", "detail": f"Closed below prior 20-day low ₹{low_20:.2f}", "direction": "bearish"})
-    if not signals:
+    found = signals_mod.latest_signals(df)
+    if not found:
         return None
-    return {"symbol": symbol, "price": price, "rsi": round(rsi, 1) if rsi is not None else None,
-            "as_of": df.index[-1].strftime("%Y-%m-%d"), "signals": signals}
+    with_dir = features.enabled("directional_signals")
+    with_ev = features.enabled("signal_evidence")
+    rsi = calc.to_float(ta_lib.momentum.RSIIndicator(close=df["Close"].astype(float), window=14).rsi().iloc[-1])
+    return {
+        "symbol": symbol,
+        "price": round(float(df["Close"].iloc[-1]), 2),
+        "rsi": round(rsi, 1) if rsi is not None else None,
+        "as_of": df.index[-1].strftime("%Y-%m-%d"),
+        "confirmed": _bar_confirmed(df),
+        "signals": [_signal_payload(df, s, with_direction=with_dir, with_evidence=with_ev) for s in found],
+    }
+
+
+@app.get("/signals/{ticker}")
+def get_signals(ticker: str, request: Request):
+    """Signals on the latest daily bar of one stock, with historical evidence."""
+    heavy_limiter.enforce(identify(request).key)
+    try:
+        sym = service.normalize_symbol(ticker)
+    except service.InvalidSymbol:
+        raise HTTPException(status_code=400, detail="Invalid NSE symbol")
+    try:
+        df = service.get_history(sym, period="2y").dropna(subset=["Close"])
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=503, detail="Price history unavailable")
+    with_dir = features.enabled("directional_signals")
+    with_ev = features.enabled("signal_evidence")
+    return _sanitize_floats({
+        "symbol": sym,
+        "as_of": df.index[-1].strftime("%Y-%m-%d"),
+        "confirmed": _bar_confirmed(df),
+        "signals": [_signal_payload(df, s, with_direction=with_dir, with_evidence=with_ev)
+                    for s in signals_mod.latest_signals(df)],
+        "methodology": signals_mod.METHODOLOGY if with_ev else None,
+        "disclaimer": features.DISCLAIMER_SHORT,
+    })
 
 
 @app.get("/scan")
@@ -349,7 +373,9 @@ def scan_nse_universe(scope: str = "nifty200", _: Identity = Depends(_heavy_guar
             "scope": scope_used,
             "requested_scope": index_name,
             "note": note,
-            "basis": "Daily bars; signals use the latest bar, which may be the current incomplete session.",
+            "basis": "Daily bars. 'confirmed: false' means the signal is on today's still-running session and may disappear by the close.",
+            "methodology": signals_mod.METHODOLOGY if features.enabled("signal_evidence") else None,
+            "disclaimer": features.DISCLAIMER_SHORT,
             "total_in_universe": len(tickers),
             "scanned": len(tickers) - errors,
             "errors": errors,
@@ -381,7 +407,9 @@ class Query(BaseModel):
 
 @app.post("/chat")
 def chat(query: Query, request: Request):
-    ident = identify(request)
+    # The AI chat spends LLM quota: a verified sign-in is required unless
+    # auth is switched off for local development (MV_AUTH_MODE=off).
+    ident = identify(request, require_verified=True)
     chat_limiter.enforce(ident.key)
     chat_daily_limiter.enforce(ident.key)
     return run_agent(query.message, query.portfolio, [t.model_dump() for t in query.history])

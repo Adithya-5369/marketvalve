@@ -88,11 +88,43 @@ def test_chat_required_mode_blocks_anonymous(monkeypatch):
     assert client.post("/chat", json={"message": "hi"}).status_code == 401
 
 
+def test_chat_optional_mode_requires_sign_in(monkeypatch):
+    monkeypatch.setenv("MV_AUTH_MODE", "optional")
+    assert client.post("/chat", json={"message": "hi"}).status_code == 401
+
+
 def test_chat_degrades_gracefully_without_llm(monkeypatch):
     from agents import llm_router
-    for k in ("SARVAM_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "GOOGLE_API_KEY"):
-        monkeypatch.delenv(k, raising=False)
-    monkeypatch.setattr(llm_router, "load_dotenv", None, raising=False)
-    r = client.post("/chat", json={"message": "price of infy"}).json()
+    monkeypatch.setenv("MV_AUTH_MODE", "off")
+    for spec in llm_router.PROVIDERS.values():
+        monkeypatch.delenv(spec.key_env, raising=False)
+    r = client.post("/chat", json={"message": "compare infy and tcs momentum"}).json()
     assert r.get("error") == "llm_unavailable"
     assert "unavailable" in r["response"]
+    assert r.get("disclaimer")
+
+
+def test_chat_fast_path_needs_no_llm(monkeypatch):
+    from agents import llm_router
+    monkeypatch.setenv("MV_AUTH_MODE", "off")
+    for spec in llm_router.PROVIDERS.values():
+        monkeypatch.delenv(spec.key_env, raising=False)
+    r = client.post("/chat", json={"message": "price of infy"}).json()
+    assert r.get("deterministic") is True
+    assert r["model_providers"] == []
+    assert "INFY" in r["response"]
+
+
+def test_features_endpoint_reflects_mode(monkeypatch):
+    monkeypatch.setenv("MV_DEPLOYMENT_MODE", "public")
+    r = client.get("/features").json()
+    assert r["mode"] == "public"
+    assert r["flags"]["directional_signals"] is False
+    assert "SEBI" in r["disclaimer_full"]
+    monkeypatch.setenv("MV_DEPLOYMENT_MODE", "private")
+    assert client.get("/features").json()["flags"]["directional_signals"] is True
+
+
+def test_radar_hidden_in_public_mode(monkeypatch):
+    monkeypatch.setenv("MV_DEPLOYMENT_MODE", "public")
+    assert client.get("/radar").status_code == 404

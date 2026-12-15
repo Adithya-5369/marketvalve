@@ -41,7 +41,9 @@ def auth_mode() -> str:
 
 
 def _project_id() -> str:
-    return os.getenv("FIREBASE_PROJECT_ID", "").strip()
+    # Project IDs are public identifiers; fall back to the frontend's variable
+    # so one .env can serve both in local development.
+    return (os.getenv("FIREBASE_PROJECT_ID") or os.getenv("NEXT_PUBLIC_FIREBASE_PROJECT_ID") or "").strip()
 
 
 def _fetch_certs() -> dict:
@@ -91,7 +93,9 @@ def client_address(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def identify(request: Request) -> Identity:
+def identify(request: Request, *, require_verified: bool = False) -> Identity:
+    """Resolve the caller. require_verified=True demands a valid Firebase token
+    unless MV_AUTH_MODE=off (local development)."""
     mode = auth_mode()
     header = request.headers.get("authorization", "")
     token = header[7:].strip() if header.lower().startswith("bearer ") else ""
@@ -102,7 +106,7 @@ def identify(request: Request) -> Identity:
             logger.info("rejected token: %s", type(e).__name__)
             raise HTTPException(status_code=401, detail="Invalid or expired session. Please sign in again.")
         return Identity(uid=claims["sub"], key=f"uid:{claims['sub']}", verified=True)
-    if mode == "required":
+    if mode == "required" or (require_verified and mode != "off"):
         raise HTTPException(status_code=401, detail="Sign-in required.")
     return Identity(uid=None, key=f"ip:{client_address(request)}", verified=False)
 
