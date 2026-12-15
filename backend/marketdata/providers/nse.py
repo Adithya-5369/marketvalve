@@ -35,6 +35,10 @@ class NSEUnavailable(RuntimeError):
 
 
 def enabled() -> bool:
+    import features  # backend/features.py
+
+    if not features.enabled("restricted_data_sources"):
+        return False
     return os.getenv("MV_ENABLE_NSE_WEBSITE", "1").strip().lower() not in ("0", "false", "no", "off")
 
 

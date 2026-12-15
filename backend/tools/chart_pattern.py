@@ -4,6 +4,8 @@ import numpy as np
 import traceback
 from langchain_core.tools import tool
 
+import features
+from analytics import signals as signals_mod
 from marketdata import service
 
 
@@ -99,7 +101,7 @@ def detect_rsi_divergence(df: pd.DataFrame, rsi_col: str, lookback: int = 14) ->
             divergences.append({
                 "type": "Bullish Divergence 🟢",
                 "description": "Price making lower lows while RSI making higher lows — potential reversal upward",
-                "significance": "High"
+                "significance": "heuristic"
             })
 
     price_max_idx = np.argmax(price_valid[:len(price_valid)//2])
@@ -110,69 +112,12 @@ def detect_rsi_divergence(df: pd.DataFrame, rsi_col: str, lookback: int = 14) ->
             divergences.append({
                 "type": "Bearish Divergence 🔴",
                 "description": "Price making higher highs while RSI making lower highs — potential reversal downward",
-                "significance": "High"
+                "significance": "heuristic"
             })
 
     return divergences
 
 
-
-
-def backtest_signal(df: pd.DataFrame, signal_name: str, signal_mask: pd.Series, forward_days: int = 5) -> dict | None:
-    """
-    Event study: when the signal fired on day i (using only data up to and
-    including day i), what was the close-to-close return over the next
-    `forward_days` sessions? In-sample, no costs, overlapping windows: this is
-    descriptive, not evidence of a profitable strategy.
-    """
-    try:
-        if len(df) < 60:  # Need enough history
-            return None
-
-        closes = df['Close'].to_numpy(dtype=float)
-        mask = signal_mask.fillna(False).to_numpy(dtype=bool)
-        signals_fired = []
-        for i in range(20, len(df) - forward_days):
-            if mask[i]:
-                signals_fired.append((closes[i + forward_days] - closes[i]) / closes[i] * 100)
-
-        if len(signals_fired) < 2:
-            return None
-
-        avg_return = round(np.mean(signals_fired), 2)
-        win_rate = round(sum(1 for r in signals_fired if r > 0) / len(signals_fired) * 100, 1)
-
-        return {
-            "signal": signal_name,
-            "occurrences": len(signals_fired),
-            "avg_return_pct": avg_return,
-            "win_rate_pct": win_rate,
-            "forward_days": forward_days,
-            "low_sample": len(signals_fired) < 10,
-        }
-    except Exception:
-        return None
-
-
-def run_backtests(df: pd.DataFrame) -> list:
-    """Vectorised, causal signal masks (each uses data up to day i only)."""
-    results = []
-    close = df['Close']
-    sma20 = close.rolling(20).mean()
-    sma50 = close.rolling(50).mean()
-    golden = (sma20.shift(1) < sma50.shift(1)) & (sma20 > sma50)
-    rsi = ta_lib.momentum.RSIIndicator(close=close, window=14).rsi()
-    oversold = rsi < 30
-    avg_vol_prev = df['Volume'].rolling(20).mean()
-    vol_spike = df['Volume'] > avg_vol_prev * 1.5
-
-    for name, mask in (("Golden Cross (SMA 20/50)", golden),
-                       ("RSI Oversold (<30)", oversold),
-                       ("Volume Spike (1.5x 20-day avg)", vol_spike)):
-        r = backtest_signal(df, name, mask)
-        if r:
-            results.append(r)
-    return results
 
 
 def calculate_indicators(df: pd.DataFrame) -> pd.DataFrame:
@@ -203,14 +148,14 @@ def chart_pattern(ticker: str) -> str:
     Detects: candlestick patterns (doji, hammer, engulfing, morning/evening star),
     RSI divergences, support/resistance, breakouts, golden/death cross,
     momentum indicators (RSI, MACD, Bollinger Bands), volume spikes,
-    and includes backtested historical success rates for detected patterns.
+    and, for signals on the latest bar, this stock's historical evidence with confidence labels.
     Use for: technical analysis, chart patterns, support/resistance,
     momentum, RSI, MACD, moving averages, candlestick patterns, divergences.
     Example input: RELIANCE, TCS, HDFCBANK
     """
     try:
         clean = ticker.upper().replace(".NS", "").strip()
-        df = service.get_history(clean, period="1y").copy()
+        df = service.get_history(clean, period="2y").copy()
 
         if df.empty or len(df) < 20:
             return f"Not enough data for {clean} to detect patterns."
@@ -292,7 +237,8 @@ def chart_pattern(ticker: str) -> str:
         divergences = []
         divergences = detect_rsi_divergence(df, 'RSI_14')
 
-        backtests = run_backtests(df)
+        current_signals = signals_mod.latest_signals(df)
+        show_evidence = features.enabled("signal_evidence")
 
         output = f"[Technical Analysis — {clean}]\n"
         output += f"Last daily close: ₹{current_price}\n"
@@ -320,20 +266,24 @@ def chart_pattern(ticker: str) -> str:
             for d in divergences:
                 output += f"  {d['type']} — {d['description']} (Significance: {d['significance']})\n"
 
-        # Backtested success rates
-        if backtests:
-            output += f"\nHistorical Backtest Results (6-month data):\n"
-            for bt in backtests:
-                emoji = "📈" if bt['avg_return_pct'] > 0 else "📉"
-                output += (
-                    f"  {emoji} {bt['signal']}: "
-                    f"Hit {bt['occurrences']} times → "
-                    f"avg {bt['avg_return_pct']:+.2f}% in {bt['forward_days']} days "
-                    f"(win rate: {bt['win_rate_pct']}%)\n"
-                )
+        # Signals on the latest bar, each with this stock's own historical evidence
+        if current_signals:
+            show_direction = features.enabled("directional_signals")
+            output += "\nSignals on the latest daily bar:\n"
+            for sig in current_signals:
+                tag = f" ({sig.direction})" if show_direction else ""
+                output += f"  • {sig.label}{tag}: {sig.describe}\n"
+                if show_evidence:
+                    ev = signals_mod.evidence(df, sig.key)
+                    output += f"    Historical evidence: {signals_mod.summarize_evidence(ev)}\n"
+            if show_evidence:
+                output += f"  Method: {signals_mod.METHODOLOGY}\n"
 
-        output += f"\nSupport: ₹{low_20} | Resistance: ₹{high_20}"
-        output += f"\nSource: NSE via yfinance (6-month OHLCV data)"
+        last_date = df.index[-1].strftime("%d %b %Y")
+        output += f"\n20-day low: ₹{low_20} | 20-day high: ₹{high_20}"
+        output += f"\nAs of: last daily bar {last_date} (may be the current, unfinished session)"
+        output += "\nSource: Yahoo Finance daily bars (split-adjusted, not dividend-adjusted), 2 years"
+        output += "\nPatterns and divergences are rule-based heuristics, not forecasts."
 
         return output
 

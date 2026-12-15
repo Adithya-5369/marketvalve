@@ -25,6 +25,13 @@ class YahooUnavailable(RuntimeError):
     pass
 
 
+def _check_enabled() -> None:
+    import features  # backend/features.py
+
+    if not features.enabled("restricted_data_sources"):
+        raise YahooUnavailable("Yahoo Finance disabled: personal-use-only source (MV_DEPLOYMENT_MODE=public)")
+
+
 def to_yahoo_symbol(symbol: str) -> str:
     s = symbol.upper().strip()
     if s.startswith("^") or s.endswith(".NS") or s.endswith(".BO"):
@@ -35,6 +42,7 @@ def to_yahoo_symbol(symbol: str) -> str:
 def history(symbol: str, period: str = "3mo", interval: str = "1d") -> pd.DataFrame:
     import yfinance as yf  # local import keeps module importable in tests
 
+    _check_enabled()
     ysym = to_yahoo_symbol(symbol)
 
     def _fetch() -> pd.DataFrame:
@@ -53,6 +61,7 @@ def batch_daily(symbols: list[str], period: str = "5d") -> dict[str, pd.DataFram
     """Daily bars for many symbols in one upstream request."""
     import yfinance as yf
 
+    _check_enabled()
     ysyms = [to_yahoo_symbol(s) for s in symbols]
 
     def _fetch():
