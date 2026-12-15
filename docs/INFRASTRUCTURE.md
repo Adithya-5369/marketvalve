@@ -9,18 +9,24 @@ Facts were verified on 2026-12-14 from official pricing pages and terms. Free ti
 | Frontend | Vercel Hobby | 1M function invocations/month, 100 GB fast data transfer, 4 h active CPU, 300 s max duration. **Personal and non-commercial use only** (Vercel ToS §4). Exceeding limits pauses the team for up to 30 days. | Fine while the project stays non-commercial. Any monetisation requires Pro or a move to another host. |
 | Backend | Hugging Face Spaces (Docker, CPU basic: 2 vCPU, 16 GB RAM, non-persistent disk) | Since about Jul 2026, **new Docker/Gradio Spaces on free CPU need PRO** ($9/mo). Free hardware sleeps when idle. | Whether the existing Space keeps running for free is **unverified**: a forum report describes free Spaces stuck "Paused" after a push. **Do not redeploy before checking.** |
 | Auth + DB | Firebase Spark | Firestore: 1 GiB storage; 50K reads, 20K writes, 20K deletes per day; 10 GiB/month egress. Auth: 50K MAU. Verifying ID tokens on the backend is free. | Reads run out first (see the capacity model). |
-| LLM | Sarvam | **No ongoing free tier.** ₹100 one-time credit, then ₹10 per 1M input tokens and ₹25 per 1M output tokens (introductory pricing to end of 2026). `/v1` is legacy; `/v2` is current. | Every chat already costs money. |
-| LLM fallback | Groq free | About 10 RPM, 100 RPD and 200K TPD for the large models (check your own console limits). No training on inputs. | Too small to be the main provider. |
+| LLM | Free-first router (`AI_ARCHITECTURE.md`) | Groq about 100 RPD; Cloudflare Workers AI 10,000 Neurons/day (about 400 small-model requests); OpenRouter free 50/day; Gemini free per project. Sarvam is optional and last (₹100 one-time credit, then paid). | Combined free capacity is roughly 500–700 LLM calls a day. Fast-path answers and the response cache use none. |
 
-### Backend host options (if the HF Space stops)
+### Backend host options (research only; owner decision: keep the current Space)
 
-Every option was weighed against the rule of zero recurring cost:
-- **Self-hosted on your own machine with a Cloudflare Tunnel** (free). Real always-on capacity; you maintain the uptime.
-- **Oracle Cloud Always Free** (Arm VM). Generous, but needs a card on file and its terms must be verified.
-- **Google Cloud Run** free tier. Scales to zero; needs a billing account.
-- **Render free.** Sleeps after inactivity; limited hours.
+Checked 2026-12-15. Confidence H = official page, M = indirect, U = unverified.
 
-No migration has been made. This is a decision with account and billing implications, so it needs your approval.
+| Platform | Free resources | Sleep | Card needed | Fit |
+|---|---|---|---|---|
+| **HF Spaces (current)** | CPU Basic: 2 vCPU, 16 GB RAM, 50 GB disk (H) | After 48 h idle (H) | U | New Docker Spaces need PRO (H). Whether editing the existing Space triggers that is unconfirmed (forum reports differ). **Do not push to the Space without checking.** |
+| Render | 0.1 CPU, 512 MB RAM, 750 h/month (H) | After 15 min; about 1 min cold start (H) | No (M) | Too little RAM for FAISS + MiniLM + pandas. |
+| Koyeb | 0.1 vCPU, 512 MB RAM (H) | Scales to zero after 1 h (H) | Pre-authorisation possible (M) | Same RAM problem. |
+| Google Cloud Run | 180k–240k vCPU-s per month (H) | Scales to zero | Billing account required (H) | Works, but a billing account risks accidental spend. |
+| Oracle Always Free | Ampere A1, about 2 OCPU / 12 GB RAM (H) | None, but idle VMs (CPU under 20%) can be reclaimed (H) | Yes (H) | Best free capacity; card on file and reclamation risk. |
+| Own machine + Cloudflare Tunnel | Your hardware | Your uptime | No | Fully free and private; you maintain it. |
+| Fly.io | No real free tier (M) | — | Yes | Not suitable. |
+| Cloudflare Workers (Python) | 10 ms CPU per request (H) | — | — | Too little CPU for this backend. |
+
+Commercial-use terms were not read for any of these. No migration has been made; any move needs your approval.
 
 ## Architecture: modular monolith
 
@@ -64,10 +70,14 @@ Design properties already implemented:
 \*Sarvam introductory prices; the tokens are the same whichever provider is used.
 
 **Conclusions**
-1. The LLM is the binding constraint, even at 100 DAU. Zero-cost operation needs three things:
-   - answering simple intents (price, NAV, index level) with deterministic tools and **no** LLM call (R2);
-   - per-user daily chat quotas (implemented: `MV_CHAT_PER_DAY`, default 60, which is too generous for free operation);
-   - optional local models (Ollama) for self-hosters.
+1. The LLM is the binding constraint, even at 100 DAU. What is in place for zero-cost operation:
+   - simple intents (price, NAV, index level) are answered by `fast_path` with **no** LLM call;
+   - identical public questions share one cached answer for 5 minutes;
+   - the router spreads calls over several free tiers (roughly 500–700 calls/day combined) and stops before each provider's daily limit;
+   - the chart page calls the AI only on request;
+   - per-user daily chat quotas (`MV_CHAT_PER_DAY`, default 60).
+
+   Owner decision: do not restrict development over hypothetical volumes. Revisit the quota when real usage data exists. Browser-local models (WebLLM) remain a future option.
 2. Firestore reads run out at about 1K DAU. Fix: a client-side cache of portfolio documents across navigations, plus one combined user document.
 3. Market data is the legal constraint before it is a capacity constraint (see `DATA_SOURCES.md`).
 4. Free infrastructure cannot honestly support 10K+ DAU. That scale needs paid tiers or user-run local execution.

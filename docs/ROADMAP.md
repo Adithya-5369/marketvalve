@@ -2,15 +2,17 @@
 
 Priorities come from `AUDIT.md`. Each item must meet the definition of done in `CONTRIBUTING.md` before it is ticked.
 
-## Decisions needed from the owner (blocking)
+## Owner decisions (resolved 2026-12-14)
 
-| # | Decision | Why it matters | Options |
+| # | Decision | Resolution | Where implemented |
 |---|---|---|---|
-| D1 | **Market-data licensing** | The NSE and Yahoo terms forbid automated collection and redistribution, and NSE already blocks the app (403). | (a) Keep as a personal, non-commercial project, document the risk, and set `MV_ENABLE_NSE_WEBSITE=0`. (b) Have users connect their own broker API for quotes and portfolio. (c) Licensed vendor feed (paid). |
-| D2 | **LLM cost** | Sarvam has no ongoing free tier. Groq free allows about 100 requests a day. | (a) Groq first, with strict per-user quotas. (b) Keep Sarvam and accept the spend. (c) Add an Ollama option for self-hosting. |
-| D3 | **Backend host** | Free Docker Spaces now need PRO for new Spaces. | Check that the current Space survives a redeploy, or choose an alternative (see `INFRASTRUCTURE.md`). |
-| D4 | **Signal wording vs SEBI FAQ 8** | Directional labels next to recent prices sit close to "advice". | Use neutral descriptions, remove direction, or register as an RA. |
-| D5 | **Deploys** | Firestore rules, `MV_AUTH_MODE=required`, merge of this branch. | Your approval. |
+| D1 | Market-data licensing | Keep restricted integrations for private use; disable them for public use. No bypassing, no paid feeds. Research free alternatives. | `restricted_data_sources` flag; `DATA_SOURCES.md` |
+| D2 | LLM cost | Zero spend. Free providers first, Sarvam optional and last. Deterministic answers, caching, quota-aware fallback. | `llm_router`, `fast_path`; `AI_ARCHITECTURE.md` |
+| D3 | Backend host | Keep the current HF Space. No migration or redeploy without approval. Free alternatives documented. | `INFRASTRUCTURE.md` |
+| D4 | SEBI / signals | No registration. Keep predictions and signals for private experimental use behind flags, with methodology, evidence, uncertainty and disclaimers. Reassess before public or monetised use. | `features.py`, `analytics/signals.py`; `COMPLIANCE.md` |
+| D5 | Deploys and pushes | Ask before any production deploy or push. | Branch `mv2/phase0-foundation` is local only |
+
+Still needs your approval: pushing this branch, deploying `firestore.rules`, and setting `MV_AUTH_MODE` / `MV_DEPLOYMENT_MODE` on the Space.
 
 ## R1 — Foundations (next)
 
@@ -23,9 +25,12 @@ Priorities come from `AUDIT.md`. Each item must meet the definition of done in `
 
 ## R2 — AI Copilot 2.0
 
-- [ ] Deterministic fast path for price, NAV and index questions (no LLM call).
-- [ ] Periodic news index refresh with time-aware retrieval. Move the radar sentiment step onto the router.
-- [ ] Make the chart page's AI analysis user-triggered, not automatic.
+- [x] Deterministic fast path for price, NAV and index questions (no LLM call).
+- [x] Free-first, quota-aware LLM router (Groq, Cloudflare, OpenRouter, Gemini, Sarvam).
+- [x] Move the radar sentiment step onto the router.
+- [ ] Periodic news index refresh with time-aware retrieval.
+- [x] Make the chart page's AI analysis user-triggered, not automatic.
+- [x] Signed-in chat (`/chat` requires a verified token unless `MV_AUTH_MODE=off`).
 - [ ] Streaming (SSE), stop and regenerate.
 - [ ] Multiple conversations with search (Firestore `users/{uid}/conversations/{id}`).
 - [ ] Evaluation harness (`docs/AI_EVALUATION.md`) of about 50 Indian-market questions. Measure numeric correctness, tool choice, citation validity, latency and tokens.

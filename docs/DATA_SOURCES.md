@@ -4,19 +4,56 @@ Terms checked 2026-12-14 against official pages, listed below. Re-verify before 
 
 | Source | Used for | Access | Terms (summary) | Redistribution | Freshness | Limits / reliability | Status |
 |---|---|---|---|---|---|---|---|
-| NSE website JSON (`nseindia.com/api/*`) | Market status, indices, quotes, deals, filings, insider trades, results | Undocumented website endpoints; client impersonates a browser TLS fingerprint | NSE Terms of Use cl. 9 prohibit "systematic or automated data collection (including scraping)". Reproduction or display needs prior written permission. | **Not permitted** | Live during market hours | Actively blocked. `quote-equity` → 403 and `equity-stockIndices` → 404 as of 2026-12-14. | Kept behind `MV_ENABLE_NSE_WEBSITE` (default on, to preserve behaviour). **Needs a decision.** |
-| Yahoo Finance via `yfinance` | Daily history, fallback quotes, Nifty 50 movers fallback | Unofficial library over Yahoo website endpoints | Yahoo ToS bar automated collection without permission. Licence is personal and non-commercial. | **Not permitted** | Delayed / end of day | Unofficial; breaks when Yahoo changes endpoints | In use; labelled `delayed` or `end_of_day` |
+| NSE website JSON (`nseindia.com/api/*`) | Market status, indices, quotes, deals, filings, insider trades, results | Undocumented website endpoints; client impersonates a browser TLS fingerprint | NSE Terms of Use cl. 9 prohibit "systematic or automated data collection (including scraping)". Reproduction or display needs prior written permission. | **Not permitted** | Live during market hours | Actively blocked. `quote-equity` → 403 and `equity-stockIndices` → 404 as of 2026-12-14. | Private use only: needs `restricted_data_sources` on and `MV_ENABLE_NSE_WEBSITE` not `0`. |
+| Yahoo Finance via `yfinance` | Daily history, fallback quotes, Nifty 50 movers fallback | Unofficial library over Yahoo website endpoints | Yahoo ToS bar automated collection without permission. Licence is personal and non-commercial. | **Not permitted** | Delayed / end of day | Unofficial; breaks when Yahoo changes endpoints | Private use only (`restricted_data_sources`); labelled `delayed` or `end_of_day` |
 | mfapi.in | MF search, NAV history | Free JSON API, no key | No published terms. Data appears to be AMFI NAVs (inferred). | Unclear | Daily (business days) | Community service; docs mention rate limiting | In use; cached 1 h (NAV) and 6 h (search) |
 | AMFI `NAVAll.txt` | (candidate) official daily NAVs | Public file download | AMFI ToU: personal, non-commercial use. No redistribution or storing a "significant portion". | **Not permitted** without permission | Daily | Official, stable | Candidate replacement for mfapi, subject to permission |
 | BSE website / APIs | (not used) | — | Automated collection barred without written consent. Personal or educational download allowed with acknowledgement. | Not permitted | — | — | Not used |
 | ET Markets RSS | News headlines for RAG and sentiment | Public RSS | No feed-specific terms found (unverified) | Headlines + link likely acceptable; full text is not stored | Minutes | — | In use (headline + summary + link only) |
 
-## Licensed or permitted alternatives (for the decision)
+**Owner decision (2026-12-14):** restricted sources stay for private use and are turned off for public use. The `restricted_data_sources` flag (on in `MV_DEPLOYMENT_MODE=private`, off in `public`) disables both the NSE website adapter and Yahoo Finance. `MV_ENABLE_NSE_WEBSITE=0` still turns NSE off on its own. With the flag off, quote and history endpoints return explicit `unavailable` results; no data is made up.
 
-1. **Authorised broker APIs.** Examples: Zerodha Kite Connect, Upstox, Angel One SmartAPI. Each user connects their own account, so data is fetched under that user's own licence. This is good for portfolio and quote data that only that user sees. It is not suitable for public pages; check each broker's terms on display and redistribution.
-2. **Licensed vendor feeds** (NSE Data & Analytics, TrueData, Global Datafeeds and others). Proper redistribution licence, but paid. This breaks the zero-cost goal; it becomes necessary once the product is public and commercial.
-3. **Official open data with explicit licences.** data.gov.in (Government Open Data Licence – India), RBI DBIE releases, and SEBI/MCA public filings (PDFs). These are fine for macro data and filings research.
-4. **User-supplied data.** CSV import of holdings and contract notes. There is no redistribution issue.
+## Free alternatives researched (2026-12-15)
+
+Confidence: **H** = read on an official page, **M** = official but indirect, **U** = unverified.
+
+### Exchange end-of-day files
+- **NSE bhavcopy:** `nsearchives.nseindia.in/content/cm/BhavCopy_NSE_CM_0_0_0_YYYYMMDD_F_0000.csv.zip` (H). Published in the evening, after 16:15 IST (M).
+- **BSE bhavcopy:** `bseindia.com/download/BhavCopy/Equity/BhavCopy_BSE_CM_0_0_0_YYYYMMDD_F_0000.CSV` (H).
+- **Terms:** NSE clause 9 and BSE website-policy clause 13 both ban automated collection without consent (H). Even one scheduled download a day is technically against both. Not adopted.
+
+### Broker APIs (each user connects their own account; data is for that user only)
+
+| Broker | Cost | Historical data | Notes |
+|---|---|---|---|
+| Upstox | "All trading + data APIs are free" (H) | Candle endpoint free | Account likely needed (U) |
+| Fyers | Free on Standard plan (H) | 5 years of daily data | Trading + demat account needed |
+| Angel One SmartAPI | Free (H) | Candles at 3/s, 180/min | Account needed (M) |
+| Zerodha Kite Connect | Personal plan free but without market data; Connect ₹500/month (H) | Connect only | Paid for data |
+| Dhan | Data APIs ₹499/month (H) | Paid only | Paid for data |
+
+Best zero-cost fit: Upstox or Fyers as an optional "connect your broker" source for a user's own quotes and history. Personal-use clauses were not checked (U); read them before building.
+
+### Fundamentals and macro
+- **NSE XBRL** results files under `nsearchives.nseindia.in/corporate/xbrl/` (H). The no-scraping clause applies.
+- **data.gov.in** (GODL-India): free use, including commercial, with attribution (M). Good for macro.
+- **RBI DBIE** and **MCA21**: licences not found (U).
+
+### Global vendors
+
+| Vendor | India coverage | Free limit | Terms |
+|---|---|---|---|
+| Alpha Vantage | `RELIANCE.BSE` in docs (H); `.NSE` unconfirmed | 25 requests/day | Unlimited for verified open-source or educational projects |
+| Twelve Data | Free plan probably not NSE (U) | 800/day | Personal or internal use |
+| Finnhub | Free tier US only | — | India is paid |
+| EODHD | `.NSE` on free tier unconfirmed (U) | 20/day, 1 year of history | Personal use |
+| Stooq | — | — | Data stops 2027-01-01. Do not use. |
+
+None of these replaces Yahoo for daily history at zero cost with redistribution rights. Alpha Vantage (BSE tickers, educational terms) is the strongest candidate for a low-volume, cached fallback.
+
+### Other options
+1. **Licensed vendor feeds** (NSE Data & Analytics, TrueData, Global Datafeeds). Proper redistribution licence, but paid. Out of scope under the zero-cost rule.
+2. **User-supplied data.** CSV import of holdings and contract notes. No redistribution issue.
 
 ## Engineering rules
 

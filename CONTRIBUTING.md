@@ -18,11 +18,18 @@ Educational research platform for Indian markets.
 - Frontend checks:
   - `npx tsc --noEmit -p .` — 31 errors already exist; adding a new one is a regression.
   - `npx next build`
+- Firestore rules tests: `npm --prefix tests/firestore install`, then `npm --prefix tests/firestore test`. The emulator needs JDK 25+ on `JAVA_HOME`/`PATH`.
 
 ## Rules that must not regress
 - **No made-up financial data.** Every number shown to users or given to the LLM comes from a provider through `backend/marketdata` or a tool, and carries `source`, a timestamp and `freshness`. Never label delayed, cached or end-of-day data as live.
 - **The LLM never does arithmetic.** Prices, returns and indicators are computed in Python and unit-tested against reference formulas.
-- **Educational framing.** No buy/sell/hold calls, price targets or promises of returns (see `docs/COMPLIANCE.md`).
+- **Experimental features stay behind flags.** Directional signals, signal evidence, AI suggestions, Opportunity Radar and restricted data sources are gated by `backend/features.py` (on in private mode, off in public mode).
+  - Never show a directional label, prediction or AI view when its flag is off.
+  - Predictions must show their methodology, sample size and confidence, and never claim more than "moderate evidence".
+  - Even in private mode: no price targets, position sizes or promises of returns.
+  - Keep the risk disclaimers on AI chat, scanner, radar, signals and predictions. The wording is owner-approved: change `backend/features.py` and `frontend/lib/features.ts` together, and only on request.
+  - Reassess SEBI rules before any public or monetised use (see `docs/COMPLIANCE.md`).
+- **Zero LLM spend.** New LLM calls go through `agents/llm_router.invoke`, never a provider client directly. Prefer a deterministic tool or `fast_path` when one can answer.
 - **Market data access:**
   - Market data goes through `marketdata.service`, so it is cached and coalesced.
   - Never add code that evades provider blocking: no UA or IP rotation, no CAPTCHA solving.
@@ -37,12 +44,19 @@ Educational research platform for Indian markets.
 ## Configuration (backend env)
 | Variable | Purpose |
 |---|---|
-| `MV_AUTH_MODE` | `off`, `optional` (default) or `required` |
-| `FIREBASE_PROJECT_ID` | Firebase project for token verification |
-| `MV_LLM_ORDER` | LLM provider order (default `sarvam,groq`) |
-| `SARVAM_API_KEY`, `SARVAM_BASE_URL` | Sarvam access |
+| `MV_AUTH_MODE` | `off`, `optional` (default) or `required`. `/chat` needs a verified token in every mode except `off`. |
+| `FIREBASE_PROJECT_ID` | Firebase project for token verification (falls back to `NEXT_PUBLIC_FIREBASE_PROJECT_ID`) |
+| `MV_DEPLOYMENT_MODE` | `private` (default; experimental features on) or `public` (off) |
+| `MV_FEATURE_<NAME>` | `1`/`0` override for one flag, e.g. `MV_FEATURE_DIRECTIONAL_SIGNALS` |
+| `MV_LLM_ORDER` | LLM provider order (default `groq,cloudflare,openrouter,gemini,sarvam`) |
 | `GROQ_API_KEY`, `GROQ_MODEL` | Groq access |
-| `MV_ENABLE_NSE_WEBSITE` | `1`/`0`; turns the NSE website adapter on or off |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_MODEL` | Cloudflare Workers AI access |
+| `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | OpenRouter (public questions only) |
+| `GOOGLE_API_KEY`, `GEMINI_MODEL` | Gemini API (public questions only) |
+| `SARVAM_API_KEY`, `SARVAM_MODEL`, `SARVAM_BASE_URL` | Sarvam (optional, paid after credit) |
+| `CEREBRAS_API_KEY`, `CEREBRAS_MODEL` | Cerebras (trial credit only; not in the default order) |
+| `<PROVIDER>_DAILY_REQUESTS` | Local daily request budget per provider, e.g. `GROQ_DAILY_REQUESTS` |
+| `MV_ENABLE_NSE_WEBSITE` | `1`/`0`; turns the NSE website adapter on or off (also needs `restricted_data_sources`) |
 | `MV_CHAT_PER_10MIN`, `MV_CHAT_PER_DAY` | Chat rate limits |
 | `MV_TRUSTED_PROXY_HOPS` | Proxy hops to trust in X-Forwarded-For |
 | `MV_CORS_ORIGINS` | Allowed CORS origins |

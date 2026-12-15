@@ -48,8 +48,8 @@ Method: full reading of backend and the frontend data, auth and chat paths. The 
 | P1-8 | `npm ci` fails on a peer-dependency conflict, and there are three competing lockfiles. | Open (R1). Pick one package manager and upgrade `react-day-picker` to v9. |
 | P1-9 | A synthesis step always made a second LLM call and threw away the model's actual answer. | **Fixed.** Second call only when the step budget is exhausted. |
 | P1-10 | Sarvam endpoint `/v1` is "legacy"; `sarvam-30b` and `sarvam-m` are deprecated. | Base URL is now configurable (`SARVAM_BASE_URL`); `/v2` migration is not yet tested. |
-| P1-11 | The radar's sentiment step makes its own Sarvam LLM call per batch of headlines, outside the router. | Open (R2) |
-| P1-12 | Chart page sends `/chat` automatically on every chart load (LLM cost on every view). | Open (R2): make it user-triggered. |
+| P1-11 | The radar's sentiment step makes its own Sarvam LLM call per batch of headlines, outside the router. | **Fixed.** Uses `llm_router` with `private_context=False` (free providers first). |
+| P1-12 | Chart page sends `/chat` automatically on every chart load (LLM cost on every view). | **Fixed.** Runs only when the user clicks "Explain with AI". |
 
 ## P2 — scalability, performance, maintainability
 
