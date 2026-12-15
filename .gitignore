@@ -28,3 +28,7 @@ env/
 # OS generated
 .DS_Store
 Thumbs.db
+
+# Firebase emulator logs
+firestore-debug.log
+firebase-debug.log
