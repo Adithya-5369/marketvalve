@@ -13,6 +13,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from typing import Literal
 
+import pandas as pd
 import ta as ta_lib
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -28,8 +29,8 @@ from marketdata.schema import SessionStatus
 from security.auth import Identity, RateLimiter, identify
 from tools.mutual_funds import analyze_fund_portfolio, get_fund_nav, search_mutual_funds
 from tools.opportunity_radar import (
-    detect_signals, fetch_corporate_filings, fetch_insider_trades, fetch_management_commentary,
-    fetch_market_news, fetch_nse_direct_deals, fetch_quarterly_results,
+    detect_signals, fetch_corporate_filings, fetch_deals, fetch_insider_trades, fetch_management_commentary,
+    fetch_market_news, fetch_nse_direct_deals, fetch_quarterly_results, news_with_sentiment,
 )
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
@@ -126,6 +127,28 @@ def get_quote(symbol: str):
                 "message": "Quote unavailable right now. Please retry shortly."}
 
 
+@app.get("/quotes")
+def get_quotes(symbols: str):
+    """Quotes for up to 60 comma-separated symbols in one call."""
+    wanted = [s for s in symbols.split(",") if s.strip()][:60]
+    valid, unavailable = [], []
+    for s in wanted:
+        try:
+            valid.append(service.normalize_symbol(s))
+        except service.InvalidSymbol:
+            unavailable.append(s.strip().upper()[:24])
+    found = service.get_quotes(valid) if valid else {}
+    unavailable += [s for s in valid if s not in found]
+    return _sanitize_floats({"quotes": {s: q.model_dump(mode="json") for s, q in found.items()},
+                             "unavailable": unavailable})
+
+
+@app.get("/search")
+def search(q: str = ""):
+    """NSE shares by symbol or company name."""
+    return service.search_symbols(q[:40])
+
+
 @app.get("/stocks")
 def get_stocks():
     """Nifty 50 constituents (one shared upstream call for all users)."""
@@ -168,19 +191,77 @@ def get_indices():
     } for r in rows])
 
 
-ChartPeriod = Literal["1mo", "3mo", "6mo", "1y", "2y", "5y"]
+@app.get("/index-board")
+def get_index_board():
+    """Headline indices with their intraday line, and sector indices."""
+    try:
+        return _sanitize_floats(service.get_index_board())
+    except Exception:  # noqa: BLE001
+        logger.warning("index board unavailable")
+        raise HTTPException(status_code=503, detail="Index data is unavailable right now.")
+
+
+@app.get("/index-history/{key}")
+def get_index_history(key: str, range: Literal["1d", "1mo", "1y", "5y"] = "1d"):  # noqa: A002 - public query name
+    if key not in service.YAHOO_INDEX:
+        raise HTTPException(status_code=404, detail="Unknown index")
+    try:
+        df = service.get_index_history(key, range)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=503, detail="Index history is unavailable right now.")
+    return {"key": key, "range": range, "intraday": range == "1d", "source": "yahoo_finance",
+            "times": [int(t.timestamp()) for t in df.index], "dates": [t.strftime("%Y-%m-%d") for t in df.index],
+            "close": [round(float(v), 2) for v in df["Close"]]}
+
+
+ChartPeriod = Literal["1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y"]
+_PERIOD_MONTHS = {"1mo": 1, "3mo": 3, "6mo": 6, "1y": 12, "2y": 24, "5y": 60}
+
+
+def _intraday_chart(symbol: str, period: str) -> dict:
+    df = service.get_intraday(symbol, period)
+    return _sanitize_floats({
+        "ticker": symbol, "intraday": True,
+        "times": [int(t.timestamp()) for t in df.index],
+        "dates": [t.strftime("%Y-%m-%d %H:%M") for t in df.index],
+        "source": "Yahoo Finance intraday bars", "freshness": "delayed",
+        "ohlc": {k.lower(): _num_list(df[k]) for k in ("Open", "High", "Low", "Close")},
+        "volume": [calc.to_int(x) for x in df["Volume"]],
+    })
+
+
+def _price_stats(df) -> dict:
+    """52-week range, average volume and price returns from daily bars."""
+    close = df["Close"].astype(float).dropna()
+    last_day = close.index[-1]
+    year = df[df.index > last_day - pd.DateOffset(years=1)]
+
+    def change_since(offset) -> float | None:
+        before = close[close.index <= last_day - offset]
+        return calc.compute_change(float(close.iloc[-1]), float(before.iloc[-1]))[1] if len(before) else None
+
+    return {
+        "high_52w": round(float(year["High"].max()), 2), "low_52w": round(float(year["Low"].min()), 2),
+        "avg_volume_20d": calc.to_int(df["Volume"].tail(20).mean()),
+        "returns": {"1w": change_since(pd.DateOffset(weeks=1)), "1mo": change_since(pd.DateOffset(months=1)),
+                    "3mo": change_since(pd.DateOffset(months=3)), "1y": change_since(pd.DateOffset(years=1))},
+    }
 
 
 @app.get("/chart/{ticker}")
 def get_chart_data(ticker: str, period: ChartPeriod = "3mo"):
-    """Daily OHLCV + indicators. The current session candle, if present, is
-    marked incomplete so the UI can distinguish provisional signals."""
+    """OHLCV + indicators. The current session candle, if present, is marked
+    incomplete so the UI can distinguish provisional signals."""
     try:
         clean = service.normalize_symbol(ticker)
     except service.InvalidSymbol:
         raise HTTPException(status_code=400, detail="Invalid NSE symbol")
     try:
-        df = service.get_history(clean, period=period).copy()
+        if period in ("1d", "5d"):
+            return _intraday_chart(clean, period)
+        # Load more history than shown, so 50-day averages and 52-week figures
+        # are complete, and switching period reuses the same cached bars.
+        df = service.get_history(clean, period="5y" if period in ("2y", "5y") else "2y").copy()
     except Exception:  # noqa: BLE001
         logger.warning("history unavailable for %s", clean)
         return {"error": "Price history is unavailable right now."}
@@ -207,14 +288,21 @@ def get_chart_data(ticker: str, period: ChartPeriod = "3mo"):
         prev_close = float(valid.iloc[-2]) if len(valid) > 1 else None
     change, pct = calc.compute_change(last_price, prev_close)
 
+    stats = _price_stats(df)
+    shown = df.index > df.index[-1] - pd.DateOffset(months=_PERIOD_MONTHS[period])
+    df, close, sma20, sma50, rsi = df[shown], close[shown], sma20[shown], sma50[shown], rsi[shown]
+    bb_upper, bb_lower = bb.bollinger_hband()[shown], bb.bollinger_lband()[shown]
+
     return _sanitize_floats({
         "ticker": clean,
+        "intraday": False,
+        "stats": stats,
         "dates": [d.strftime("%Y-%m-%d") for d in df.index],
         "lastPrice": last_price,
         "previousClose": prev_close,
         "change": change,
         "changePct": pct,
-        "lastCandleComplete": complete,
+        "lastCandleComplete": complete and _bar_confirmed(df),
         "freshness": quote.freshness.value if quote else "end_of_day",
         "asOf": (quote.exchange_timestamp.isoformat() if quote and quote.exchange_timestamp else None),
         "source": "Yahoo Finance daily bars" + (" + NSE current session" if quote and quote.source == "nse_website" else ""),
@@ -225,7 +313,7 @@ def get_chart_data(ticker: str, period: ChartPeriod = "3mo"):
         },
         "volume": [calc.to_int(x) for x in df["Volume"]],
         "sma20": _num_list(sma20), "sma50": _num_list(sma50),
-        "bb_upper": _num_list(bb.bollinger_hband()), "bb_lower": _num_list(bb.bollinger_lband()),
+        "bb_upper": _num_list(bb_upper), "bb_lower": _num_list(bb_lower),
         "rsi": _num_list(rsi),
     })
 
@@ -233,6 +321,18 @@ def get_chart_data(ticker: str, period: ChartPeriod = "3mo"):
 # --------------------------------------------------------------------------
 # Radar and scanner (expensive: shared cache, rate limited)
 # --------------------------------------------------------------------------
+
+@app.get("/news")
+def get_news(stock: str = "ALL"):
+    """Recent headlines at once; sentiment is filled in by a background job."""
+    query = stock.upper().strip()[:24]
+    rows, pending = news_with_sentiment("" if query == "ALL" else query)
+    labelled = features.enabled("directional_signals")
+    if not labelled:
+        rows = [{**r, "sentiment": None, "reason": None, "confidence": None} for r in rows]
+    return {"items": rows, "pending": pending and labelled, "sentiment_enabled": labelled,
+            "disclaimer": features.DISCLAIMER_SHORT}
+
 
 def _heavy_guard(request: Request) -> Identity:
     ident = identify(request)
@@ -253,11 +353,13 @@ def get_radar(stock: str = "ALL", _: Identity = Depends(_heavy_guard)):
 
     def _load():
         articles = fetch_market_news()
-        signals = detect_signals(articles, "" if query == "ALL" else query)
+        news_with_sentiment(query)  # starts classification if any headline needs it
+        signals = detect_signals(articles, query, wait=False)
         return {
             "date": calc.now_ist().strftime("%d %b %Y"),
             "generated_at": calc.now_ist().isoformat(),
             "nse_deals": fetch_nse_direct_deals(query),
+            "deals": fetch_deals(query),
             "signals": signals,
             "total_signals": len(signals),
             "corporate_filings": fetch_corporate_filings(query),
@@ -341,23 +443,41 @@ def get_signals(ticker: str, request: Request):
 
 
 @app.get("/scan")
-def scan_nse_universe(scope: str = "nifty200", _: Identity = Depends(_heavy_guard)):
-    """Technical scan on daily bars. Result shared by all users for 15 minutes."""
+def scan_nse_universe(scope: str = "nifty200", symbols: str = "", _: Identity = Depends(_heavy_guard)):
+    """Technical scan on daily bars. Result shared by all users for 15 minutes.
+
+    `symbols` (comma separated, up to 50) scans those stocks instead of an index.
+    """
     index_name = SCAN_INDEX.get(scope.lower(), "NIFTY 200")
+    custom = []
+    for s in symbols.split(",")[:50]:
+        try:
+            custom.append(service.normalize_symbol(s))
+        except service.InvalidSymbol:
+            continue
+    if symbols and not custom:
+        raise HTTPException(status_code=400, detail="No valid NSE symbols to scan")
 
     def _load():
         scope_used, note = index_name, None
-        try:
-            rows, _ = service.get_index_constituents(index_name)
-        except Exception:  # noqa: BLE001
-            # Requested universe unavailable: scan Nifty 50 instead and say so,
-            # rather than mislabelling the result as the requested index.
-            rows, _ = service.get_index_constituents("NIFTY 50")
-            scope_used = "NIFTY 50"
-            note = f"{index_name} constituents are unavailable right now; scanned NIFTY 50 instead."
-        tickers = [r["symbol"] for r in rows]
+        if custom:
+            tickers, scope_used = sorted(set(custom)), "Your stocks"
+        else:
+            try:
+                rows, _ = service.get_index_constituents(index_name)
+            except Exception:  # noqa: BLE001
+                # Requested universe unavailable: scan Nifty 50 instead and say so,
+                # rather than mislabelling the result as the requested index.
+                rows, _ = service.get_index_constituents("NIFTY 50")
+                scope_used = "NIFTY 50"
+                note = f"{index_name} constituents are unavailable right now; scanned NIFTY 50 instead."
+            tickers = [r["symbol"] for r in rows]
         if not tickers:
             raise LookupError(f"universe {index_name} unavailable")
+        try:
+            service.preload_histories(tickers, "2y")
+        except Exception:  # noqa: BLE001 - symbols are then loaded one by one
+            logger.info("batch history failed; loading symbols one by one")
         alerts, errors = [], 0
         with ThreadPoolExecutor(max_workers=4) as pool:  # bounded upstream concurrency
             futures = {pool.submit(_scan_symbol, t): t for t in tickers}
@@ -384,7 +504,8 @@ def scan_nse_universe(scope: str = "nifty200", _: Identity = Depends(_heavy_guar
         }
 
     try:
-        res = _endpoint_cache.get_or_load(f"scan:{index_name}", _load, ttl=900)
+        key = "scan:" + (",".join(sorted(set(custom))) if custom else index_name)
+        res = _endpoint_cache.get_or_load(key, _load, ttl=900)
     except Exception:  # noqa: BLE001
         raise HTTPException(status_code=503, detail="Scanner data source unavailable. Try again later.")
     return _sanitize_floats({**res.value, "cached_age_seconds": int(res.age_seconds), "stale": res.stale})

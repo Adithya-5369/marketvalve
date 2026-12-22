@@ -32,3 +32,6 @@ Thumbs.db
 # Firebase emulator logs
 firestore-debug.log
 firebase-debug.log
+
+# Runtime cache
+backend/tools/sentiment_cache.json

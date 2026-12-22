@@ -30,6 +30,8 @@ QUOTE_TTL_OPEN = 15.0      # seconds, while the market is open
 QUOTE_TTL_CLOSED = 600.0   # after hours nothing changes
 STATUS_TTL = 60.0
 HISTORY_TTL = 900.0
+BOARD_TTL_OPEN = 60.0      # Yahoo-backed lists are delayed anyway
+REFRESH_WINDOW = 600.0     # serve delayed lists at once and refresh behind them
 
 SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9&\-]{0,19}$")
 
@@ -221,6 +223,42 @@ def _load_quote(symbol: str) -> Quote:
     return q
 
 
+def get_quotes(symbols: list[str]) -> dict[str, Quote]:
+    """Quotes for many symbols with at most one upstream batch.
+
+    Symbols already cached by get_quote are reused; the rest come from one
+    Yahoo download and are labelled delayed or end of day.
+    """
+    wanted = list(dict.fromkeys(normalize_symbol(s) for s in symbols))
+    status = _status_enum()
+    ttl = BOARD_TTL_OPEN if status == SessionStatus.OPEN else QUOTE_TTL_CLOSED
+    out: dict[str, Quote] = {}
+    missing = []
+    for sym in wanted:
+        entry = cache.peek(f"quote:{sym}")
+        if entry is not None and entry.age() < ttl:
+            out[sym] = entry.value
+        else:
+            missing.append(sym)
+    if missing:
+        try:
+            bars = yahoo.batch_bars(missing)
+        except Exception as e:  # noqa: BLE001 - fall through to stale values
+            logger.info("batch quotes failed: %s", e)
+            bars = {}
+        now = calc.now_ist()
+        for sym in missing:
+            q = quote_from_history(sym, bars[sym], retrieved_at=now, status=status) if sym in bars else None
+            if q is not None:
+                cache.set(f"quote:{sym}", q)
+                out[sym] = q
+                continue
+            entry = cache.peek(f"quote:{sym}")
+            if entry is not None:
+                out[sym] = entry.value.model_copy(update={"freshness": Freshness.STALE})
+    return out
+
+
 def get_quote(symbol: str) -> Quote:
     sym = normalize_symbol(symbol)
     ttl = QUOTE_TTL_OPEN if _status_enum() == SessionStatus.OPEN else QUOTE_TTL_CLOSED
@@ -271,8 +309,14 @@ def get_indices(wanted: dict[str, str] | None = None) -> tuple[list[IndexQuote],
     ttl = QUOTE_TTL_OPEN if _status_enum() == SessionStatus.OPEN else QUOTE_TTL_CLOSED
 
     def _load():
-        payload = nse.client.get_json("/api/allIndices")
-        rows = normalize_all_indices(payload, retrieved_at=calc.now_ist(), status=_status_enum(), wanted=wanted)
+        try:
+            payload = nse.client.get_json("/api/allIndices")
+            rows = normalize_all_indices(payload, retrieved_at=calc.now_ist(), status=_status_enum(), wanted=wanted)
+            if rows:
+                return rows
+        except Exception as e:  # noqa: BLE001
+            logger.info("NSE indices unavailable (%s); using Yahoo", e)
+        rows = _indices_from_yahoo(wanted)
         if not rows:
             raise LookupError("no index rows")
         return rows
@@ -282,6 +326,85 @@ def get_indices(wanted: dict[str, str] | None = None) -> tuple[list[IndexQuote],
     if res.stale:
         rows = [r.model_copy(update={"freshness": Freshness.STALE}) for r in rows]
     return rows, res.stale
+
+
+# Yahoo symbols for the indices we show. Used for intraday lines, for Sensex
+# (not an NSE index) and as the fallback when NSE is unavailable.
+YAHOO_INDEX = {
+    "NIFTY 50": "^NSEI", "SENSEX": "^BSESN", "NIFTY BANK": "^NSEBANK", "NIFTY IT": "^CNXIT",
+    "NIFTY NEXT 50": "^NSMIDCP", "NIFTY MIDCAP 50": "^NSEMDCP50", "INDIA VIX": "^INDIAVIX",
+    "NIFTY AUTO": "^CNXAUTO", "NIFTY PHARMA": "^CNXPHARMA", "NIFTY FMCG": "^CNXFMCG",
+    "NIFTY METAL": "^CNXMETAL", "NIFTY ENERGY": "^CNXENERGY", "NIFTY REALTY": "^CNXREALTY",
+}
+HEADLINE_INDICES = {"NIFTY 50": "Nifty 50", "SENSEX": "Sensex", "NIFTY BANK": "Nifty Bank",
+                    "NIFTY MIDCAP 50": "Nifty Midcap 50", "INDIA VIX": "India VIX"}
+SECTOR_INDICES = {"NIFTY AUTO": "Auto", "NIFTY BANK": "Bank", "NIFTY ENERGY": "Energy", "NIFTY FMCG": "FMCG",
+                  "NIFTY IT": "IT", "NIFTY METAL": "Metal", "NIFTY PHARMA": "Pharma", "NIFTY REALTY": "Realty"}
+INDEX_RANGES = {"1d": ("1d", "5m"), "1mo": ("1mo", "1d"), "1y": ("1y", "1d"), "5y": ("5y", "1wk")}
+
+
+def _indices_from_yahoo(wanted: dict[str, str]) -> list[IndexQuote]:
+    keys = [k for k in wanted if k in YAHOO_INDEX]
+    if not keys:
+        return []
+    bars = yahoo.batch_bars([YAHOO_INDEX[k] for k in keys])
+    now, status = calc.now_ist(), _status_enum()
+    rows = []
+    for k in keys:
+        df = bars.get(YAHOO_INDEX[k])
+        q = quote_from_history(k, df, retrieved_at=now, status=status) if df is not None else None
+        if q is not None:
+            rows.append(IndexQuote(name=wanted[k], last=q.last_price, previous_close=q.previous_close,
+                                   change=q.change, change_pct=q.change_pct, source=q.source, freshness=q.freshness))
+    return rows
+
+
+def _intraday_index_lines() -> dict[str, list[float]]:
+    """Closing values of the latest session's 5-minute bars."""
+    bars = yahoo.batch_bars([YAHOO_INDEX[k] for k in HEADLINE_INDICES], period="1d", interval="5m")
+    lines = {k: [round(float(v), 2) for v in bars[YAHOO_INDEX[k]]["Close"].dropna()]
+             for k in HEADLINE_INDICES if YAHOO_INDEX[k] in bars}
+    if not lines:
+        raise LookupError("no intraday index bars")  # never cache an empty result
+    return lines
+
+
+def _load_sensex() -> IndexQuote:
+    rows = _indices_from_yahoo({"SENSEX": "Sensex"})
+    if not rows:
+        raise LookupError("Sensex unavailable")
+    return rows[0]
+
+
+def get_index_board() -> dict:
+    """Headline and sector indices for the overview page."""
+    headline = {r.name: r for r in get_indices({k: v for k, v in HEADLINE_INDICES.items() if k != "SENSEX"})[0]}
+    sectors = get_indices(SECTOR_INDICES)[0]
+    ttl = BOARD_TTL_OPEN if _status_enum() == SessionStatus.OPEN else QUOTE_TTL_CLOSED
+    try:
+        headline["Sensex"] = cache.get_or_load(
+            "index:sensex", _load_sensex, ttl, REFRESH_WINDOW).value
+    except Exception as e:  # noqa: BLE001
+        logger.info("Sensex unavailable: %s", e)
+    try:
+        lines = cache.get_or_load("index:lines", _intraday_index_lines, 300.0, REFRESH_WINDOW).value
+    except Exception as e:  # noqa: BLE001 - no line is shown rather than a made-up one
+        logger.info("index lines unavailable: %s", e)
+        lines = {}
+    return {
+        "headline": [{"key": k, **headline[name].model_dump(mode="json"), "line": lines.get(k)}
+                     for k, name in HEADLINE_INDICES.items() if name in headline],
+        "sectors": [r.model_dump(mode="json") for r in sectors],
+    }
+
+
+def get_index_history(key: str, range_: str) -> pd.DataFrame:
+    period, interval = INDEX_RANGES[range_]
+    ttl = 120.0 if range_ == "1d" else HISTORY_TTL
+    symbol = YAHOO_INDEX[key]
+    return cache.get_or_load(f"index-history:{key}:{range_}",
+                             lambda: yahoo.history(symbol, period=period, interval=interval).dropna(subset=["Close"]),
+                             ttl, REFRESH_WINDOW).value
 
 
 def normalize_index_constituents(payload: dict, index_name: str) -> list[dict]:
@@ -311,7 +434,7 @@ def normalize_index_constituents(payload: dict, index_name: str) -> list[dict]:
 
 
 def get_index_constituents(index_name: str) -> tuple[list[dict], bool]:
-    ttl = QUOTE_TTL_OPEN if _status_enum() == SessionStatus.OPEN else QUOTE_TTL_CLOSED
+    ttl = BOARD_TTL_OPEN if _status_enum() == SessionStatus.OPEN else QUOTE_TTL_CLOSED
 
     def _load():
         payload = nse.client.get_json("/api/equity-stockIndices", {"index": index_name})
@@ -329,7 +452,7 @@ def get_index_constituents(index_name: str) -> tuple[list[dict], bool]:
             logger.info("NSE constituents unavailable (%s); using Yahoo batch fallback", e)
             return _constituents_from_yahoo()
 
-    res = cache.get_or_load(f"constituents:{index_name}", _load_with_fallback, ttl)
+    res = cache.get_or_load(f"constituents:{index_name}", _load_with_fallback, ttl, REFRESH_WINDOW)
     return res.value, res.stale
 
 
@@ -337,7 +460,7 @@ def _constituents_from_yahoo() -> list[dict]:
     from .universe import NIFTY50, NIFTY50_AS_OF
 
     names = dict(NIFTY50)
-    bars = yahoo.batch_daily(list(names))
+    bars = yahoo.batch_bars(list(names))
     now = calc.now_ist()
     status = _status_enum()
     rows = []
@@ -405,9 +528,51 @@ def get_history(symbol: str, period: str = "3mo") -> pd.DataFrame:
     return res.value
 
 
+def preload_histories(symbols: list[str], period: str) -> None:
+    """Fill the history cache for many symbols with one batched download."""
+    missing = []
+    for sym in symbols:
+        entry = cache.peek(f"hist:{sym}:{period}")
+        if entry is None or entry.age() >= HISTORY_TTL:
+            missing.append(sym)
+    if len(missing) < 2:
+        return
+    for sym, df in yahoo.batch_bars(missing, period=period).items():
+        cache.set(f"hist:{sym}:{period}", df)
+
+
+def get_intraday(symbol: str, period: str) -> pd.DataFrame:
+    sym = normalize_symbol(symbol)
+    interval = {"1d": "5m", "5d": "15m"}[period]
+    return cache.get_or_load(f"intraday:{sym}:{period}",
+                             lambda: yahoo.history(sym, period=period, interval=interval).dropna(subset=["Close"]),
+                             120.0, REFRESH_WINDOW).value
+
+
+def search_symbols(query: str, limit: int = 8) -> list[dict]:
+    """NSE shares matching a symbol or company name: Nifty 50 first, then Yahoo search."""
+    from .universe import NIFTY50
+
+    q = query.strip().lower()
+    if not q:
+        return []
+    hits = [(s, n) for s, n in NIFTY50 if s.lower().startswith(q)]
+    hits += [(s, n) for s, n in NIFTY50 if q in s.lower() or q in n.lower()]
+    if len(q) >= 2:
+        try:
+            found = cache.get_or_load(f"search:{q}", lambda: yahoo.search_nse_equities(q), 24 * 3600.0).value
+            hits += [(r["symbol"], r["name"]) for r in found]
+        except Exception as e:  # noqa: BLE001
+            logger.info("symbol search unavailable: %s", e)
+    names: dict[str, str] = {}
+    for sym, name in hits:
+        names.setdefault(sym, name)
+    return [{"symbol": s, "name": n} for s, n in list(names.items())[:limit]]
+
+
 def cache_stats() -> dict:
     return {
         "cache": cache.stats(),
-        "breakers": {"nse": nse.client.breaker.state, "yahoo": yahoo.breaker.state},
+        "breakers": {"nse": nse.client.breaker_states(), "yahoo": yahoo.breaker.state},
         "nse_enabled": nse.enabled(),
     }

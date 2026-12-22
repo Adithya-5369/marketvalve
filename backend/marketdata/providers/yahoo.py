@@ -11,6 +11,7 @@ dividend-adjusted series is exposed separately as 'Adj Close'.
 from __future__ import annotations
 
 import logging
+import threading
 
 import pandas as pd
 
@@ -19,6 +20,9 @@ from ..resilience import CircuitBreaker, retry_call
 logger = logging.getLogger(__name__)
 
 breaker = CircuitBreaker("yahoo", failure_threshold=5, reset_after=60)
+# yf.download collects results in module-level state, so two downloads running
+# at once overwrite each other and return empty frames.
+_download_lock = threading.Lock()
 
 
 class YahooUnavailable(RuntimeError):
@@ -57,18 +61,19 @@ def history(symbol: str, period: str = "3mo", interval: str = "1d") -> pd.DataFr
     return df
 
 
-def batch_daily(symbols: list[str], period: str = "5d") -> dict[str, pd.DataFrame]:
-    """Daily bars for many symbols in one upstream request."""
+def batch_bars(symbols: list[str], period: str = "5d", interval: str = "1d") -> dict[str, pd.DataFrame]:
+    """Bars for many symbols, downloaded with a small fixed number of workers."""
     import yfinance as yf
 
     _check_enabled()
     ysyms = [to_yahoo_symbol(s) for s in symbols]
 
     def _fetch():
-        return yf.download(ysyms, period=period, interval="1d", group_by="ticker", auto_adjust=False,
-                           threads=False, progress=False)
+        return yf.download(ysyms, period=period, interval=interval, group_by="ticker", auto_adjust=False,
+                           threads=4, progress=False)
 
-    raw = breaker.call(lambda: retry_call(_fetch, attempts=2))
+    with _download_lock:
+        raw = breaker.call(lambda: retry_call(_fetch, attempts=2))
     out: dict[str, pd.DataFrame] = {}
     if raw is None or raw.empty:
         return out
@@ -80,3 +85,17 @@ def batch_daily(symbols: list[str], period: str = "5d") -> dict[str, pd.DataFram
         if not df.empty:
             out[sym] = df
     return out
+
+
+def search_nse_equities(query: str, limit: int = 8) -> list[dict]:
+    """Company-name search, limited to NSE-listed shares."""
+    import yfinance as yf
+
+    _check_enabled()
+    quotes = breaker.call(lambda: yf.Search(query, max_results=20, news_count=0).quotes)
+    out = []
+    for q in quotes or []:
+        symbol = str(q.get("symbol", ""))
+        if symbol.endswith(".NS") and q.get("quoteType") == "EQUITY":
+            out.append({"symbol": symbol[:-3], "name": q.get("longname") or q.get("shortname") or symbol[:-3]})
+    return out[:limit]

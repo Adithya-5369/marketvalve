@@ -4,8 +4,10 @@ COMPLIANCE NOTE (see docs/DATA_SOURCES.md): nseindia.com/api/* endpoints are
 undocumented website endpoints, not a licensed data feed. This adapter is kept
 only to preserve existing behaviour and can be switched off with
 MV_ENABLE_NSE_WEBSITE=0. It must not be extended to evade blocking: it reuses a
-single session, throttles itself, and backs off via the circuit breaker when
-NSE refuses requests.
+single session, throttles itself, and backs off via circuit breakers when NSE
+refuses requests. Each endpoint has its own breaker: NSE refuses some endpoints
+permanently (quote-equity returns 403) and those must not take working ones
+(allIndices, marketStatus) offline.
 """
 
 from __future__ import annotations
@@ -48,7 +50,19 @@ class NSEClient:
         self._session_born = 0.0
         self._lock = threading.Lock()
         self._last_request = 0.0
-        self.breaker = CircuitBreaker("nse", failure_threshold=4, reset_after=90)
+        self._breakers: dict[str, CircuitBreaker] = {}
+        self._breakers_lock = threading.Lock()
+
+    def _breaker(self, path: str) -> CircuitBreaker:
+        with self._breakers_lock:
+            if path not in self._breakers:
+                self._breakers[path] = CircuitBreaker(f"nse:{path}", failure_threshold=2, reset_after=300)
+            return self._breakers[path]
+
+    def breaker_states(self) -> dict[str, str]:
+        with self._breakers_lock:
+            breakers = dict(self._breakers)
+        return {path: b.state for path, b in breakers.items()}
 
     def _new_session(self):
         from curl_cffi import requests as cffi_requests  # local import: optional dependency
@@ -83,7 +97,7 @@ class NSEClient:
     def get_json(self, path: str, params: dict | None = None) -> Any:
         if not enabled():
             raise NSEUnavailable("NSE website adapter disabled by configuration")
-        return self.breaker.call(lambda: retry_call(lambda: self._get_once(path, params), attempts=2))
+        return self._breaker(path).call(lambda: retry_call(lambda: self._get_once(path, params), attempts=2))
 
 
 client = NSEClient()

@@ -175,13 +175,18 @@ def eligible(spec: ProviderSpec, private_context: bool) -> tuple[bool, str]:
     return True, ""
 
 
-def invoke(messages: list, *, tools: list | None = None, private_context: bool = True,
+def invoke(messages: list, *, tools: list | None = None, private_context: bool = True, free_only: bool = False,
            on_provider: Callable[[str], None] | None = None):
-    """Invoke the first eligible provider; fall through on errors and 429s."""
+    """Invoke the first eligible provider; fall through on errors and 429s.
+
+    free_only=True skips paid providers. Use it for work the user did not ask for.
+    """
     errors = []
     for name in _order():
         spec = PROVIDERS[name]
         ok, why = eligible(spec, private_context)
+        if ok and free_only and not spec.free:
+            ok, why = False, "paid provider"
         if not ok:
             errors.append(f"{name}: {why}")
             continue

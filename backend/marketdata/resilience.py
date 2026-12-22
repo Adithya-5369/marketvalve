@@ -13,6 +13,7 @@ thread pool.
 
 from __future__ import annotations
 
+import logging
 import random
 import threading
 import time
@@ -20,6 +21,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Generic, TypeVar
 
 T = TypeVar("T")
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -124,8 +126,10 @@ def retry_call(fn: Callable[[], T], *, attempts: int = 3, base_delay: float = 0.
 class TTLCache:
     """In-process cache with TTL, stale fallback and single-flight loading.
 
-    get_or_load(key, loader, ttl):
+    get_or_load(key, loader, ttl, refresh_window=0):
       * fresh entry (age < ttl)  -> returned without calling loader
+      * age < ttl + refresh_window -> returned at once while one background
+                                     thread refreshes it, so users do not wait
       * otherwise                 -> loader() is called once even if many
                                      threads ask concurrently
       * loader raises             -> last good value returned with stale=True
@@ -156,7 +160,18 @@ class TTLCache:
                 self._data.pop(oldest, None)
             self._data[key] = CacheEntry(value, self._clock(), time.time())
 
-    def get_or_load(self, key: str, loader: Callable[[], T], ttl: float) -> CacheResult[T]:
+    def _refresh_in_background(self, key: str, loader: Callable[[], Any], event: threading.Event) -> None:
+        try:
+            self.set(key, loader())
+        except Exception:  # noqa: BLE001 - keep the old value; it expires on its own
+            logger.info("background refresh failed for %s", key)
+        finally:
+            with self._lock:
+                self._inflight.pop(key, None)
+            event.set()
+
+    def get_or_load(self, key: str, loader: Callable[[], T], ttl: float,
+                    refresh_window: float = 0.0) -> CacheResult[T]:
         while True:
             with self._lock:
                 entry = self._data.get(key)
@@ -165,6 +180,14 @@ class TTLCache:
                     self.hits += 1
                     return CacheResult(entry.value, stale=False, age_seconds=entry.age(now), cached=True)
                 waiter = self._inflight.get(key)
+                if entry is not None and entry.age(now) < ttl + refresh_window:
+                    self.hits += 1
+                    if waiter is None:
+                        event = threading.Event()
+                        self._inflight[key] = event
+                        threading.Thread(target=self._refresh_in_background, args=(key, loader, event),
+                                         daemon=True).start()
+                    return CacheResult(entry.value, stale=False, age_seconds=entry.age(now), cached=True)
                 if waiter is None:
                     # We become the leader for this key.
                     event = threading.Event()

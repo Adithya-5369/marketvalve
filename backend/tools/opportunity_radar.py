@@ -1,20 +1,32 @@
-import requests
+import html
 import json
+import logging
 import os
 import re
+import threading
 import traceback
+from datetime import datetime, timedelta
+from email.utils import parsedate_to_datetime
+
+import requests
 from bs4 import BeautifulSoup
-from datetime import datetime
 from dotenv import load_dotenv
+from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import tool
-from langchain_core.messages import SystemMessage, HumanMessage
 
 from agents import llm_router
+from marketdata import calc, service
+from marketdata.providers import nse
 
 load_dotenv()
+logger = logging.getLogger(__name__)
 
-CACHE_FILE = os.path.join(os.path.dirname(__file__), "radar_cache.json")
+# Headline sentiment is kept on disk so a restart does not spend LLM quota again.
 SENTIMENT_CACHE_FILE = os.path.join(os.path.dirname(__file__), "sentiment_cache.json")
+DISCLOSURE_TTL = 300.0
+NEWS_TTL = 900.0
+NEWS_MAX_AGE_DAYS = 3
+SENTIMENT_BATCH = 15
 
 NEWS_FEEDS = [
     # --- ET Markets only ---
@@ -27,7 +39,8 @@ NEWS_FEEDS = [
 
 def _sentiment_invoke(messages):
     # Public headlines only (no user data), so any free provider may answer.
-    return llm_router.invoke(messages, tools=None, private_context=False)
+    # Background work never falls through to a paid provider.
+    return llm_router.invoke(messages, tools=None, private_context=False, free_only=True)
 
 SENTIMENT_PROMPT = """You are a financial sentiment analyst for the Indian stock market.
 Analyze each news headline and return a JSON array with one object per headline.
@@ -93,7 +106,7 @@ def _analyze_sentiment_batch(headlines: list[str]) -> list[dict]:
 
         # Guard: empty response
         if not text:
-            print("Sentiment analysis: empty response from model")
+            logger.info("sentiment: empty response")
             return []
 
         if "<think>" in text and "</think>" not in text:
@@ -114,52 +127,64 @@ def _analyze_sentiment_batch(headlines: list[str]) -> list[dict]:
 
         # Guard: not JSON
         if not text.startswith("["):
-            print(f"Sentiment analysis: unexpected format: {text[:100]}")
+            logger.info("sentiment: response was not a JSON array")
             return []
 
         parsed = json.loads(text)
         return parsed if isinstance(parsed, list) else []
 
     except json.JSONDecodeError as e:
-        print(f"Sentiment analysis error: {e}")
+        logger.info("sentiment failed: %s", type(e).__name__)
         return []
     except Exception as e:
-        print(f"Sentiment analysis error: {e}")
+        logger.info("sentiment failed: %s", type(e).__name__)
         return []
 
 
 
-def get_nse_session():
-    session = requests.Session()
-    session.headers.update({
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
-        "Accept": "*/*",
-        "Accept-Language": "en-US,en;q=0.9",
-        "Referer": "https://www.nseindia.com/",
-    })
-    try:
-        session.get("https://www.nseindia.com", timeout=10)
-        session.get("https://www.nseindia.com/market-data/bulk-deal", timeout=10)
-    except:
-        pass
-    return session
+def _nse_json(path: str, params: dict | None = None):
+    """NSE disclosure JSON through the shared, throttled client and cache."""
+    key = f"nse:{path}:" + "&".join(f"{k}={v}" for k, v in sorted((params or {}).items()))
+    return service.cache.get_or_load(key, lambda: nse.client.get_json(path, params), DISCLOSURE_TTL,
+                                     refresh_window=1800.0).value
+
+
+def _is_all(query: str) -> bool:
+    return query in ("", "ALL", "MARKET", "TODAY")
+
+
+def _rows(data) -> list:
+    rows = data if isinstance(data, list) else data.get("data", [])
+    return rows if isinstance(rows, list) else []
+
 
 def fetch_nse_deals(deal_type: str = "bulk") -> list:
-    """Fetch bulk or block deals from NSE API."""
+    """Bulk or block deals from the latest NSE snapshot."""
     try:
-        session = get_nse_session()
-        url = "https://www.nseindia.com/api/snapshot-capital-market-largedeal"
-        params = {"dealtype": "bulk_deals" if deal_type == "bulk" else "block_deals"}
-        res = session.get(url, params=params, timeout=15)
-        data = res.json()
-        # NSE returns data under different keys depending on deal type
-        if deal_type == "bulk":
-            return data.get("BULK_DEALS_DATA", data.get("data", []))
-        else:
-            return data.get("BLOCK_DEALS_DATA", data.get("data", []))
-    except Exception as e:
-        print(f"NSE {deal_type} deal fetch error: {e}")
+        data = _nse_json("/api/snapshot-capital-market-largedeal")
+        return data.get("BULK_DEALS_DATA" if deal_type == "bulk" else "BLOCK_DEALS_DATA") or []
+    except Exception as e:  # noqa: BLE001
+        logger.info("%s deals unavailable: %s", deal_type, e)
         return []
+
+
+def fetch_deals(query: str = "") -> list[dict]:
+    """Bulk and block deals as rows, largest value first."""
+    out = []
+    for kind in ("block", "bulk"):
+        for d in fetch_nse_deals(kind):
+            symbol = str(d.get("symbol", "")).upper()
+            if not _is_all(query) and query != symbol:
+                continue
+            qty, price = calc.to_float(d.get("qty")), calc.to_float(d.get("watp"))
+            out.append({
+                "symbol": symbol, "name": d.get("name"), "type": kind.title(), "client": d.get("clientName"),
+                "side": "BUY" if str(d.get("buySell", "")).upper().startswith("B") else "SELL",
+                "qty": qty, "price": price, "value": round(qty * price) if qty and price else None,
+                "date": d.get("date"),
+            })
+    return sorted(out, key=lambda r: r["value"] or 0, reverse=True)
+
 
 def fetch_nse_direct_deals(query_upper: str = "") -> str:
     """Fetch bulk+block deals from NSE API and format output."""
@@ -225,195 +250,142 @@ def fetch_nse_direct_deals(query_upper: str = "") -> str:
 
 
 
-def load_cache():
+def _parse_pub_date(text: str) -> datetime | None:
     try:
-        if os.path.exists(CACHE_FILE):
-            with open(CACHE_FILE) as f:
-                c = json.load(f)
-            if c.get("date") == datetime.now().strftime("%Y-%m-%d"):
-                return c.get("articles", [])
-    except:
-        pass
-    return []
-
-def save_cache(articles):
-    try:
-        with open(CACHE_FILE, "w") as f:
-            json.dump({
-                "date": datetime.now().strftime("%Y-%m-%d"),
-                "articles": articles
-            }, f)
-    except:
-        pass
-
-def _parse_pub_date(date_str: str) -> datetime | None:
-    """Try to parse an RSS pubDate string into a datetime."""
-    for fmt in (
-        "%a, %d %b %Y %H:%M:%S %z",
-        "%a, %d %b %Y %H:%M:%S %Z",
-        "%Y-%m-%dT%H:%M:%S%z",
-        "%d %b %Y %H:%M:%S",
-    ):
-        try:
-            return datetime.strptime(date_str.strip(), fmt)
-        except (ValueError, TypeError):
-            continue
-    return None
+        parsed = parsedate_to_datetime(text.strip())
+    except (ValueError, TypeError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=calc.IST)
 
 
-def fetch_market_news():
-    cached = load_cache()
-    if cached:
-        return cached
-        
-    articles = []
-    seen_titles = set()  # Deduplicate by title
-    now = datetime.now()
-    
+def _clean_text(node) -> str:
+    """Feed text without markup or undecodable characters."""
+    if node is None:
+        return ""
+    text = BeautifulSoup(html.unescape(node.text), "html.parser").get_text(" ")
+    return re.sub(r"\s+", " ", text.replace("\ufffd", "'")).strip()
+
+
+def _load_market_news() -> list[dict]:
+    articles: dict[str, dict] = {}
+    links: set[str] = set()  # live blogs come back under a new title with the same link
+    cutoff = calc.now_ist() - timedelta(days=NEWS_MAX_AGE_DAYS)
     for feed in NEWS_FEEDS:
         try:
             res = requests.get(feed, timeout=10, headers={"User-Agent": "Mozilla/5.0"})
-            try:
-                soup = BeautifulSoup(res.content, "xml")
-            except:
-                soup = BeautifulSoup(res.content, "html.parser")
-            
-            for item in soup.find_all("item")[:20]:
-                title   = item.find("title")
-                desc    = item.find("description")
-                link    = item.find("link")
-                date    = item.find("pubDate")
-                
-                if not title:
-                    continue
-                    
-                title_text = title.text.strip()
-                
-                # Skip duplicates
-                if title_text.lower() in seen_titles:
-                    continue
-                seen_titles.add(title_text.lower())
-                
-                # Filter: only keep recent news (within 3 days)
-                date_text = date.text.strip() if date else ""
-                if date_text:
-                    pub_dt = _parse_pub_date(date_text)
-                    if pub_dt:
-                        # Make comparison timezone-naive
-                        pub_naive = pub_dt.replace(tzinfo=None) if pub_dt.tzinfo else pub_dt
-                        if (now - pub_naive).days > 3:
-                            continue
-                
-                articles.append({
-                    "title": title_text,
-                    "desc":  (desc.text.strip() if desc else "")[:300],
-                    "link":  link.text.strip() if link else "",
-                    "date":  date_text,
-                    "source": "ET Markets"
-                })
-        except Exception as e:
-            print(f"Feed error {feed}: {e}")
-            
-    save_cache(articles)
-    return articles
-
-def detect_signals(articles, query_upper):
-    """AI-powered sentiment analysis using Groq LLM instead of keyword matching."""
-    filtered = []
-    for art in articles:
-        text = (art["title"] + " " + art["desc"]).lower()
-        if query_upper and query_upper not in ["ALL", "MARKET", "TODAY"]:
-            if query_upper.lower() not in text:
+            items = BeautifulSoup(res.content, "xml").find_all("item")[:20]
+        except Exception as e:  # noqa: BLE001 - other feeds may still work
+            logger.info("news feed failed: %s", e)
+            continue
+        for item in items:
+            title = _clean_text(item.find("title"))
+            published = _parse_pub_date(item.find("pubDate").text) if item.find("pubDate") else None
+            link = item.find("link").text.strip() if item.find("link") else ""
+            if not title or link in links or (published and published < cutoff):
                 continue
-        filtered.append(art)
+            if link:
+                links.add(link)
+            articles.setdefault(title.lower(), {
+                "title": title,
+                "desc": _clean_text(item.find("description"))[:300],
+                "link": link,
+                "date": published.isoformat() if published else "",
+                "source": "ET Markets",
+            })
+    if not articles:
+        raise LookupError("no news available")
+    return sorted(articles.values(), key=lambda a: a["date"], reverse=True)
 
-    if not filtered:
+
+def fetch_market_news() -> list[dict]:
+    """Recent headlines, newest first. Refreshed every 15 minutes."""
+    try:
+        return service.cache.get_or_load("news", _load_market_news, NEWS_TTL, refresh_window=3600.0).value
+    except Exception as e:  # noqa: BLE001
+        logger.info("news unavailable: %s", e)
         return []
 
-    cache = _load_sentiment_cache()
-    uncached_articles = []
-    uncached_indices = []
-    cached_results = {}
 
-    for i, art in enumerate(filtered):
-        cache_key = art["title"][:100]  # Use truncated title as key
-        if cache_key in cache:
-            cached_results[i] = cache[cache_key]
-        else:
-            uncached_articles.append(art)
-            uncached_indices.append(i)
+_classify_lock = threading.Lock()
 
-    new_results = {}
-    batch_size = 5
-    for batch_start in range(0, len(uncached_articles), batch_size):
-        batch = uncached_articles[batch_start:batch_start + batch_size]
-        headlines = [a["title"] for a in batch]
-        ai_results = _analyze_sentiment_batch(headlines)
 
-        if not ai_results:
-            ai_results = []
+def _classify(articles: list[dict]) -> None:
+    """Ask the LLM for the sentiment of headlines that have none yet."""
+    with _classify_lock:
+        known = _load_sentiment_cache()
+        todo = [a for a in articles if a["title"][:100] not in known]
+        for start in range(0, len(todo), SENTIMENT_BATCH):
+            batch = todo[start:start + SENTIMENT_BATCH]
+            for result in _analyze_sentiment_batch([a["title"] for a in batch]):
+                idx = calc.to_int(result.get("index")) if isinstance(result, dict) else None
+                if idx is not None and 0 <= idx < len(batch):
+                    known[batch[idx]["title"][:100]] = result
+        _save_sentiment_cache(known)
 
-        for result in ai_results:
-            idx = result.get("index", 0)
-            if 0 <= idx < len(batch):
-                global_idx = uncached_indices[batch_start + idx]
-                new_results[global_idx] = result
-                cache_key = batch[idx]["title"][:100]
-                cache[cache_key] = result
 
-    _save_sentiment_cache(cache)
+def news_with_sentiment(query: str = "", limit: int = 40) -> tuple[list[dict], bool]:
+    """Headlines with any known sentiment, without waiting for the LLM.
 
-    all_results = {**cached_results, **new_results}
+    Returns (rows, pending). Unclassified headlines have sentiment None and are
+    classified in the background, at most once every ten minutes per headline set.
+    """
+    articles = fetch_market_news()
+    if not _is_all(query):
+        needle = query.lower()
+        articles = [a for a in articles if needle in f"{a['title']} {a['desc']}".lower()]
+    articles = articles[:limit]
+    known = _load_sentiment_cache()
+    missing = [a for a in articles if a["title"][:100] not in known]
+    if missing:
+        attempt = f"classify:{hash(tuple(a['title'] for a in missing))}"
+        entry = service.cache.peek(attempt)
+        if entry is None or entry.age() > 600:
+            service.cache.set(attempt, True)
+            threading.Thread(target=_classify, args=(missing,), daemon=True).start()
+    rows = []
+    for a in articles:
+        r = known.get(a["title"][:100]) or {}
+        rows.append({**a, "sentiment": r.get("sentiment"), "type": r.get("signal_type"),
+                     "confidence": r.get("confidence"), "reason": r.get("reason")})
+    return rows, bool(missing) and _classify_lock.locked()
+
+
+def detect_signals(articles, query_upper, wait: bool = True):
+    """Classified headlines, most confident first. wait=False uses known results only."""
+    filtered = [a for a in articles
+                if _is_all(query_upper) or query_upper.lower() in f"{a['title']} {a['desc']}".lower()]
+    if wait:
+        _classify(filtered)
+    known = _load_sentiment_cache()
     signals = []
-
-    for i, art in enumerate(filtered):
-        result = all_results.get(i)
+    for art in filtered:
+        result = known.get(art["title"][:100])
         if not result:
             continue
-
-        sentiment_label = result.get("sentiment", "Neutral")
+        label = result.get("sentiment", "Neutral")
         confidence = result.get("confidence", 5)
-        signal_type = result.get("signal_type", "General")
-        reason = result.get("reason", "")
-
-        if sentiment_label == "Neutral" and confidence < 5:
+        if label == "Neutral" and confidence < 5:
             continue
-
-        sentiment_emoji = (
-            "🟢 Bullish" if sentiment_label == "Bullish"
-            else "🔴 Bearish" if sentiment_label == "Bearish"
-            else "⚪ Neutral"
-        )
-
         signals.append({
-            "title":       art["title"],
-            "desc":        art["desc"],
-            "link":        art["link"],
-            "date":        art["date"],
-            "source":      art.get("source", "ET Markets"),
-            "signals":     [signal_type],
-            "sentiment":   sentiment_emoji,
-            "confidence":  confidence,
-            "reason":      reason,
+            **art,
+            "signals": [result.get("signal_type", "General")],
+            "sentiment": {"Bullish": "🟢 Bullish", "Bearish": "🔴 Bearish"}.get(label, "⚪ Neutral"),
+            "confidence": confidence,
+            "reason": result.get("reason", ""),
         })
-
-    signals.sort(key=lambda x: x.get("confidence", 0), reverse=True)
+    signals.sort(key=lambda x: x["confidence"] or 0, reverse=True)
     return signals
-
 
 
 def fetch_corporate_filings(query_upper: str = "") -> list:
     """Fetch corporate announcements from NSE (board meetings, AGMs, acquisitions, etc.)."""
     try:
-        session = get_nse_session()
-        url = "https://www.nseindia.com/api/corporate-announcements"
         params = {"index": "equities"}
-        if query_upper and query_upper not in ["ALL", "MARKET", "TODAY", ""]:
+        if not _is_all(query_upper):
             params["symbol"] = query_upper
-        res = session.get(url, params=params, timeout=15)
-        data = res.json()
+        data = _nse_json("/api/corporate-announcements", params)
         filings = []
-        items = data if isinstance(data, list) else data.get("data", data.get("searchresult", []))
+        items = _rows(data)
         high_impact = [
             "board meeting", "quarterly", "results", "dividend", "bonus",
             "acquisition", "merger", "buyback", "rights issue", "split",
@@ -424,23 +396,24 @@ def fetch_corporate_filings(query_upper: str = "") -> list:
             subject = item.get("desc", item.get("subject", ""))
             symbol = item.get("symbol", item.get("sm_name", ""))
             an_date = item.get("an_dt", item.get("date", ""))
-            category = item.get("attchmntFile", item.get("category", ""))
             subj_lower = subject.lower()
             is_high_impact = any(kw in subj_lower for kw in high_impact)
             
             if symbol and subject:
                 filings.append({
                     "symbol": symbol,
+                    "company": item.get("sm_name"),
                     "subject": subject[:200],
+                    "detail": (item.get("attchmntText") or "")[:300],
+                    "link": item.get("attchmntFile"),
                     "date": an_date,
-                    "category": category,
                     "high_impact": is_high_impact,
                 })
         
         filings.sort(key=lambda x: x.get("high_impact", False), reverse=True)
         return filings[:20]
     except Exception as e:
-        print(f"Corporate filings fetch error: {e}")
+        logger.info("corporate filings unavailable: %s", e)
         return []
 
 
@@ -477,14 +450,11 @@ def fetch_management_commentary(query_upper: str = "") -> list:
     con-call transcripts, and strategy communications — all free from NSE.
     """
     try:
-        session = get_nse_session()
-        url = "https://www.nseindia.com/api/corporate-announcements"
         params = {"index": "equities"}
-        if query_upper and query_upper not in ["ALL", "MARKET", "TODAY", ""]:
+        if not _is_all(query_upper):
             params["symbol"] = query_upper
-        res = session.get(url, params=params, timeout=15)
-        data = res.json()
-        items = data if isinstance(data, list) else data.get("data", data.get("searchresult", []))
+        data = _nse_json("/api/corporate-announcements", params)
+        items = _rows(data)
 
         commentary = []
         for item in (items[:100] if isinstance(items, list) else []):
@@ -520,7 +490,7 @@ def fetch_management_commentary(query_upper: str = "") -> list:
 
         return commentary[:15]
     except Exception as e:
-        print(f"Management commentary fetch error: {e}")
+        logger.info("management commentary unavailable: %s", e)
         return []
 
 
@@ -549,15 +519,12 @@ def format_commentary_text(commentary: list) -> str:
 def fetch_insider_trades(query_upper: str = "") -> list:
     """Fetch insider/promoter trading data from NSE PIT regulations."""
     try:
-        session = get_nse_session()
-        url = "https://www.nseindia.com/api/corporates-pit"
         params = {"index": "equities"}
-        if query_upper and query_upper not in ["ALL", "MARKET", "TODAY", ""]:
+        if not _is_all(query_upper):
             params["symbol"] = query_upper
-        res = session.get(url, params=params, timeout=15)
-        data = res.json()
+        data = _nse_json("/api/corporates-pit", params)
         trades = []
-        items = data if isinstance(data, list) else data.get("data", data.get("searchresult", []))
+        items = _rows(data)
         for item in (items[:30] if isinstance(items, list) else []):
             symbol = item.get("symbol", "")
             person = item.get("acqName", item.get("personName", ""))
@@ -579,7 +546,7 @@ def fetch_insider_trades(query_upper: str = "") -> list:
                 })
         return trades[:20]
     except Exception as e:
-        print(f"Insider trades fetch error: {e}")
+        logger.info("insider trades unavailable: %s", e)
         return []
 
 
@@ -603,37 +570,25 @@ def format_insider_text(trades: list) -> str:
 
 
 def fetch_quarterly_results(query_upper: str = "") -> list:
-    """Fetch latest quarterly financial results from NSE."""
+    """Results filed in the last 120 days. NSE's list does not include the figures."""
     try:
-        session = get_nse_session()
-        url = "https://www.nseindia.com/api/corporates-financial-results"
-        params = {"index": "equities"}
-        if query_upper and query_upper not in ["ALL", "MARKET", "TODAY", ""]:
+        params = {"index": "equities", "period": "Quarterly"}
+        if not _is_all(query_upper):
             params["symbol"] = query_upper
-        res = session.get(url, params=params, timeout=15)
-        data = res.json()
-        results = []
-        items = data if isinstance(data, list) else data.get("data", data.get("searchresult", []))
-        for item in (items[:30] if isinstance(items, list) else []):
-            symbol = item.get("symbol", "")
-            period = item.get("re_period", item.get("period", ""))
-            revenue = item.get("re_turnover", item.get("income", ""))
-            net_profit = item.get("re_netProfit", item.get("netProfit", ""))
-            eps = item.get("re_eps", item.get("eps", ""))
-            broadcast_dt = item.get("re_broadcastDt", item.get("broadcastDate", ""))
-            
-            if symbol:
-                results.append({
-                    "symbol": symbol,
-                    "period": period,
-                    "revenue": str(revenue) if revenue else "",
-                    "net_profit": str(net_profit) if net_profit else "",
-                    "eps": str(eps) if eps else "",
-                    "date": broadcast_dt,
-                })
-        return results[:15]
-    except Exception as e:
-        print(f"Quarterly results fetch error: {e}")
+        cutoff = calc.now_ist().replace(tzinfo=None) - timedelta(days=120)
+        recent = []
+        for item in _rows(_nse_json("/api/corporates-financial-results", params)):
+            try:
+                filed = datetime.strptime(item.get("filingDate") or "", "%d-%b-%Y %H:%M")
+            except ValueError:
+                continue
+            if filed >= cutoff:
+                recent.append((filed, item))
+        recent.sort(key=lambda r: r[0], reverse=True)
+        return [{"symbol": i.get("symbol", ""), "period": f"{i.get('relatingTo', '')} to {i.get('toDate', '')}",
+                 "date": i.get("filingDate", ""), "link": i.get("xbrl")} for _, i in recent[:15]]
+    except Exception as e:  # noqa: BLE001
+        logger.info("quarterly results unavailable: %s", e)
         return []
 
 
