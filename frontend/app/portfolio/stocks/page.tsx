@@ -1,10 +1,6 @@
-import { DashboardLayout } from "@/components/dashboard-layout"
-import { PortfolioStocksPage } from "@/components/pages/portfolio-stocks-page"
+import { redirect } from "next/navigation"
 
-export default function StocksPage() {
-  return (
-    <DashboardLayout>
-      <PortfolioStocksPage />
-    </DashboardLayout>
-  )
+/** Old address, kept for bookmarks. */
+export default function Page() {
+  redirect("/portfolio")
 }

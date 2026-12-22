@@ -1,11 +1,8 @@
-import { DashboardLayout } from "@/components/dashboard-layout"
-import { AlertsPage } from "@/components/pages/alerts-page"
+import type { Metadata } from "next"
+import { NewsView } from "@/components/views/news"
 
-export default async function Alerts({ searchParams }: { searchParams: Promise<{ stock?: string }> }) {
-  const params = await searchParams
-  return (
-    <DashboardLayout>
-      <AlertsPage initialStock={params.stock} />
-    </DashboardLayout>
-  )
+export const metadata: Metadata = { title: "News" }
+
+export default async function Page({ searchParams }: { searchParams: Promise<{ stock?: string }> }) {
+  return <NewsView stock={(await searchParams).stock} />
 }

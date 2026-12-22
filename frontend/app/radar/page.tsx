@@ -1,11 +1,8 @@
-import { DashboardLayout } from "@/components/dashboard-layout"
-import { RadarPage } from "@/components/pages/radar-page"
+import type { Metadata } from "next"
+import { RadarView } from "@/components/views/radar"
 
-export default async function Radar({ searchParams }: { searchParams: Promise<{ stock?: string }> }) {
-  const params = await searchParams
-  return (
-    <DashboardLayout>
-      <RadarPage initialStock={params.stock} />
-    </DashboardLayout>
-  )
+export const metadata: Metadata = { title: "Radar" }
+
+export default async function Page({ searchParams }: { searchParams: Promise<{ stock?: string }> }) {
+  return <RadarView stock={(await searchParams).stock} />
 }

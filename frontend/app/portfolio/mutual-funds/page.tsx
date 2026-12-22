@@ -1,10 +1,6 @@
-import { DashboardLayout } from "@/components/dashboard-layout"
-import { PortfolioMFPage } from "@/components/pages/portfolio-mf-page"
+import { redirect } from "next/navigation"
 
-export default function MutualFundsPage() {
-  return (
-    <DashboardLayout>
-      <PortfolioMFPage />
-    </DashboardLayout>
-  )
+/** Old address, kept for bookmarks. */
+export default function Page() {
+  redirect("/portfolio?tab=funds")
 }

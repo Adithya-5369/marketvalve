@@ -1,10 +1,8 @@
-import { DashboardLayout } from "@/components/dashboard-layout"
-import { SettingsPage } from "@/components/pages/settings-page"
+import type { Metadata } from "next"
+import { SettingsView } from "@/components/views/settings"
 
-export default function Settings() {
-  return (
-    <DashboardLayout>
-      <SettingsPage />
-    </DashboardLayout>
-  )
+export const metadata: Metadata = { title: "Settings" }
+
+export default function Page() {
+  return <SettingsView />
 }

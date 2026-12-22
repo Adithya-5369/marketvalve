@@ -1,10 +1,8 @@
-import { DashboardLayout } from "@/components/dashboard-layout"
-import { WatchlistPage } from "@/components/pages/watchlist-page"
+import type { Metadata } from "next"
+import { WatchlistView } from "@/components/views/watchlist"
 
-export default function Watchlist() {
-  return (
-    <DashboardLayout>
-      <WatchlistPage />
-    </DashboardLayout>
-  )
+export const metadata: Metadata = { title: "Watchlist" }
+
+export default function Page() {
+  return <WatchlistView />
 }

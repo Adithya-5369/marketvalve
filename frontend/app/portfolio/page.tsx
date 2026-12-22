@@ -1,10 +1,8 @@
-import { DashboardLayout } from "@/components/dashboard-layout"
-import { PortfolioPage } from "@/components/pages/portfolio-page"
+import type { Metadata } from "next"
+import { PortfolioView } from "@/components/views/portfolio"
 
-export default function Portfolio() {
-  return (
-    <DashboardLayout>
-      <PortfolioPage />
-    </DashboardLayout>
-  )
+export const metadata: Metadata = { title: "Portfolio" }
+
+export default async function Page({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+  return <PortfolioView tab={(await searchParams).tab === "funds" ? "funds" : "stocks"} />
 }

@@ -1,10 +1,8 @@
-import { DashboardLayout } from "@/components/dashboard-layout"
-import { AIFullPage } from "@/components/pages/ai-chat-page"
+import type { Metadata } from "next"
+import { AssistantView } from "@/components/views/assistant"
 
-export default function AIPage() {
-  return (
-    <DashboardLayout>
-      <AIFullPage />
-    </DashboardLayout>
-  )
+export const metadata: Metadata = { title: "AI assistant" }
+
+export default function Page() {
+  return <AssistantView />
 }

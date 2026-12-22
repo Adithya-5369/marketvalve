@@ -1,31 +1,25 @@
 "use client"
 
 import { useTheme } from "next-themes"
-import { Toaster as Sonner } from "sonner"
+import { Toaster as Sonner, type ToasterProps } from "sonner"
 
-type ToasterProps = React.ComponentProps<typeof Sonner>
-
-const Toaster = ({ ...props }: ToasterProps) => {
-  const { theme = "system" } = useTheme()
-
+/** Messages sit above the mobile tab bar and use the app's colours and font. */
+export function Toaster(props: ToasterProps) {
+  const { resolvedTheme } = useTheme()
   return (
     <Sonner
-      theme={theme as ToasterProps["theme"]}
-      className="toaster group"
+      theme={resolvedTheme === "dark" ? "dark" : "light"}
+      position="bottom-right"
+      mobileOffset={{ bottom: 72 }}
+      style={{ fontFamily: "inherit" }}
       toastOptions={{
         classNames: {
-          toast:
-            "group toast group-[.toaster]:bg-background group-[.toaster]:text-foreground group-[.toaster]:border-border group-[.toaster]:shadow-lg",
-          description: "group-[.toast]:text-muted-foreground",
-          actionButton:
-            "group-[.toast]:bg-primary group-[.toast]:text-primary-foreground",
-          cancelButton:
-            "group-[.toast]:bg-muted group-[.toast]:text-muted-foreground",
+          toast: "!border-border !bg-popover !text-popover-foreground !shadow-lg",
+          description: "!text-muted-foreground",
+          actionButton: "!bg-primary !text-primary-foreground",
         },
       }}
       {...props}
     />
   )
 }
-
-export { Toaster }

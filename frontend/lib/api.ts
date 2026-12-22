@@ -20,6 +20,24 @@ export async function apiFetch(path: string, init: RequestInit = {}): Promise<Re
   return fetch(`${API_BASE_URL}${path}`, { ...init, headers })
 }
 
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message)
+  }
+}
+
+/** Fetches JSON, or throws an Error whose message can be shown to the user. */
+export async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response
+  try {
+    res = await apiFetch(path, init)
+  } catch {
+    throw new ApiError("Can't reach the MarketValve service. Check your connection and try again.", 0)
+  }
+  if (!res.ok) throw new ApiError(await apiErrorMessage(res), res.status)
+  return res.json()
+}
+
 /** Human-readable message for a failed API response. */
 export async function apiErrorMessage(res: Response): Promise<string> {
   if (res.status === 429) return "You've reached the usage limit for now. Please wait a few minutes and try again."

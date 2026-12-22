@@ -1,5 +1,6 @@
 import { initializeApp } from "firebase/app"
-import { getAuth, GoogleAuthProvider, setPersistence, browserLocalPersistence } from "firebase/auth"
+import { getAuth, connectAuthEmulator, GoogleAuthProvider, setPersistence, browserLocalPersistence } from "firebase/auth"
+import { getFirestore, connectFirestoreEmulator } from "firebase/firestore"
 
 // Firebase config — replace with your project values from Firebase Console
 // Go to: console.firebase.google.com → Create project → Authentication → Enable Google Sign-In
@@ -15,6 +16,15 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig)
 export const auth = getAuth(app)
+export const db = getFirestore(app)
+
+// Local testing only: NEXT_PUBLIC_FIREBASE_EMULATOR=1 sends auth and Firestore
+// traffic to the emulators, so tests never touch the real project.
+if (process.env.NEXT_PUBLIC_FIREBASE_EMULATOR === "1") {
+  connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true })
+  connectFirestoreEmulator(db, "127.0.0.1", 8080)
+}
+
 // Standard persistent sign-in (survives tab close). Users sign out explicitly;
 // the previous session-only persistence logged users out on every tab close.
 setPersistence(auth, browserLocalPersistence)

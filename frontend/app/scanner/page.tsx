@@ -1,10 +1,8 @@
-import { DashboardLayout } from "@/components/dashboard-layout"
-import { ScannerPage } from "@/components/pages/scanner-page"
+import type { Metadata } from "next"
+import { ScannerView } from "@/components/views/scanner"
 
-export default function Scanner() {
-    return (
-        <DashboardLayout>
-            <ScannerPage />
-        </DashboardLayout>
-    )
+export const metadata: Metadata = { title: "Scanner" }
+
+export default function Page() {
+  return <ScannerView />
 }

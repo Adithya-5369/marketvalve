@@ -1,11 +1,8 @@
-import { DashboardLayout } from "@/components/dashboard-layout"
-import { PerformancePage } from "@/components/pages/performance-page"
+import type { Metadata } from "next"
+import { StockView } from "@/components/views/stock"
 
-export default async function Performance({ searchParams }: { searchParams: Promise<{ stock?: string }> }) {
-    const params = await searchParams
-    return (
-        <DashboardLayout>
-            <PerformancePage initialStock={params.stock} />
-        </DashboardLayout>
-    )
+export const metadata: Metadata = { title: "Stocks" }
+
+export default async function Page({ searchParams }: { searchParams: Promise<{ stock?: string }> }) {
+  return <StockView stock={(await searchParams).stock} />
 }
