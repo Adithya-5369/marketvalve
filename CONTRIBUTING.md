@@ -14,11 +14,12 @@ Educational research platform for Indian markets.
 ## Commands
 - Backend tests: `cd backend && venv/Scripts/python -m pytest -p no:anyio`
 - Backend dev server: `cd backend && venv/Scripts/python -m uvicorn main:app --port 8000`
-- Frontend install: `cd frontend && npm ci --legacy-peer-deps`. Plain `npm ci` fails until R1 fixes `react-day-picker`.
+- Frontend install: `cd frontend && npm ci`. npm is the only package manager.
 - Frontend checks:
-  - `npx tsc --noEmit -p .` — 31 errors already exist; adding a new one is a regression.
-  - `npx next build`
-- Firestore rules tests: `npm --prefix tests/firestore install`, then `npm --prefix tests/firestore test`. The emulator needs JDK 25+ on `JAVA_HOME`/`PATH`.
+  - `npm run typecheck` — must report 0 errors.
+  - `npm run build` — also fails on type errors.
+- Frontend without a real Firebase project: run the auth and Firestore emulators and set `NEXT_PUBLIC_FIREBASE_EMULATOR=1` and `NEXT_PUBLIC_FIREBASE_PROJECT_ID=demo-marketvalve`.
+- Firestore rules tests: `npm --prefix tests/firestore install`, then `npm --prefix tests/firestore test`. The emulator needs a recent JDK on `JAVA_HOME`/`PATH` (firebase-tools 15 ran on JDK 23; version 16 needs 25).
 
 ## Rules that must not regress
 - **No made-up financial data.** Every number shown to users or given to the LLM comes from a provider through `backend/marketdata` or a tool, and carries `source`, a timestamp and `freshness`. Never label delayed, cached or end-of-day data as live.

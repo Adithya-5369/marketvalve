@@ -28,7 +28,6 @@ MarketValve is a **full-stack AI investor copilot** that combines:
 - 📈 **Technical chart intelligence** - candlestick charts, RSI, MACD, Bollinger Bands, SMA crossovers
 - **Portfolio-aware AI** - personalized insights based on your holdings
 - **Source-cited responses** - every AI answer includes data provenance
-- **Secure Persistence** - automatic sign-out on tab closure with "Leave site?" guards
 
 > **Key differentiator:** Unlike generic chatbots, MarketValve chains multiple data tools in sequence (multi-step reasoning) to deliver comprehensive, portfolio-aware analysis with full source citations.
 
@@ -63,41 +62,31 @@ MarketValve is a **full-stack AI investor copilot** that combines:
 - Multi-turn conversation with history context
 - Full-page AI chat + floating chat widget
 
-### 📊 Dashboard - Live Market Overview
-- Real-time **Nifty 50, Sensex, Bank Nifty, Nifty IT** indices
-- Top & worst performing NSE stocks (live)
-- Auto-refreshing every 10 seconds during market hours
-- Market open/closed status detection (IST-aware)
+### 📊 Overview
+- **Nifty 50, Sensex, Nifty Bank, Midcap 50 and India VIX** with intraday lines, plus a 1D to 5Y index chart
+- Nifty 50 gainers, losers and most traded stocks, sector performance and headlines
+- Your portfolio and watchlist beside the market
+- Every figure shows its source and whether it is live, delayed or end of day
 
-### 🎯 Opportunity Radar - Deal Intelligence
-- **NSE bulk/block deals** - institutional buying & selling
-- **Insider trading disclosures** - SAST/PIT data from NSE
-- **Corporate filings** - board meetings, AGMs, announcements
-- **Quarterly results** - revenue, profit, EPS
-- **Management commentary** - investor presentations, earnings calls
-- **AI sentiment signals** from leading financial news (ET Markets)
+### 📈 Stock pages
+- Candlestick or line charts from 1 day to 5 years, with volume, 20/50-day averages, Bollinger Bands and RSI
+- Day and 52-week ranges, returns, volume, your position and company headlines
+- Technical signals with what followed the same signal in the past
+- Works for any NSE stock: search by name or symbol (Ctrl K)
 
-### 📈 Chart Pattern Intelligence
-- Interactive **candlestick charts** via Plotly.js
-- Technical indicators: **SMA 20/50, Bollinger Bands, RSI (14)**
-- AI-generated **signal detection**: Golden Cross, Death Cross, RSI zones
-- Period selection: 1M / 3M / 6M / 1Y
-- AI-powered pattern analysis narrative
+### 🎯 Radar
+- NSE **bulk and block deals**, **corporate filings** and investor meets
+- Insider trades and quarterly results when NSE publishes them
 
-### 🔍 Universe Scanner
-- Scans entire **Nifty 50 / Bank Nifty / Fin Nifty / Midcap Nifty ** universe
-- Detects: RSI oversold/overbought, MACD crossovers, SMA crossovers, volume spikes, breakouts/breakdowns
-- Click any result to view its full chart analysis
+### 🔍 Scanner
+- Scans the **Nifty 50** or **your own stocks**
+- Detects RSI extremes, MACD and moving-average crossovers, volume spikes, breakouts and breakdowns, each with historical evidence
 
-### 💼 Portfolio Tracker
-- **Stocks**: Add NSE holdings manually, track live P&L and corporate actions
-- **Mutual Funds**: Search 40,000+ schemes via MFAPI.in, track NAV & returns
-- **Live Sync**: Data persisted via **Firebase Firestore** (per-user) and live-synced to the AI Copilot
-
-### 👁️ Watchlist & Price Alerts
-- Custom stock watchlist with live prices
-- Price alert system - set above/below targets
-- Quick-add popular NSE stocks
+### 💼 Portfolio, Watchlist & Price Alerts
+- Stocks and mutual funds with current value, today's change and total return
+- Watchlist with prices and day ranges
+- Alerts that notify you while the app is open
+- Saved per user in **Firebase Firestore** and available to the AI assistant
 
 ---
 
@@ -106,10 +95,10 @@ MarketValve is a **full-stack AI investor copilot** that combines:
 | Layer | Technology | Purpose |
 |-------|-----------|---------|
 | **Frontend** | Next.js 15, React 19, TypeScript | App framework |
-| **Styling** | Vanilla CSS + Tailwind, shadcn/ui | UI components |
-| **Charts** | Plotly.js, Recharts | Interactive visualizations |
-| **Auth** | Firebase Auth (Session-based) | Secure Google & Email Login |
-| **Security** | beforeunload + Persistence Guard | Tab closure & redirect logic |
+| **Styling** | Tailwind CSS, Radix UI | UI components |
+| **Charts** | TradingView Lightweight Charts | Price and index charts |
+| **Data fetching** | SWR | Shared cache and timed refresh |
+| **Auth** | Firebase Auth | Google and email sign-in |
 | **Database** | Firebase Firestore | User data persistence |
 | **Backend** | FastAPI, Python 3.11, Uvicorn | REST API server |
 | **AI/LLM** | Sarvam AI (sarvam-105b) | Indian LLM for analysis |
@@ -128,50 +117,22 @@ MarketValve is a **full-stack AI investor copilot** that combines:
 
 ```
 marketvalve/
-├── backend/                    # FastAPI Backend
-│   ├── main.py                 # API routes (15+ endpoints)
-│   ├── requirements.txt        # Python dependencies
-│   ├── agents/
-│   │   └── market_agent.py     # Sarvam AI agent with multi-step reasoning
-│   ├── tools/
-│   │   ├── price_fetch.py      # Live NSE price fetcher
-│   │   ├── opportunity_radar.py # Deals, filings, insider trades, sentiment
-│   │   ├── chart_pattern.py    # Technical analysis engine
-│   │   ├── new_rag.py          # News RAG (ET Markets)
-│   │   └── mutual_funds.py     # MF search, NAV, portfolio analysis
-│   └── rag/
-│       ├── news_fetcher.py     # Web scraping for financial news
-│       └── vector_store.py     # FAISS vector store for RAG
-│
-├── frontend/                   # Next.js Frontend
-│   ├── app/                    # Next.js App Router pages
-│   │   ├── page.tsx            # Dashboard (home)
-│   │   ├── ai/                 # AI Chat full-page
-│   │   ├── market-signals/     # Market Signals
-│   │   ├── chart-analysis/     # Chart Analysis Intelligence
-│   │   ├── portfolio/          # Portfolio (stocks + MF)
-│   │   ├── radar/              # Opportunity Radar
-│   │   ├── scanner/            # Universe Scanner
-│   │   ├── watchlist/          # Watchlist & Price Alerts
-│   │   └── settings/           # User settings
-│   ├── components/
-│   │   ├── pages/              # Page-level components (18 files)
-│   │   ├── ui/                 # shadcn/ui primitives
-│   │   ├── AIChat.tsx          # Floating AI chat widget
-│   │   ├── auth-provider.tsx   # Firebase auth context
-│   │   ├── dashboard-content.tsx
-│   │   ├── alerts-panel.tsx    # Opportunity Radar panel
-│   │   ├── alerts-history.tsx  # Signal history table
-│   │   ├── watchlist-stocks.tsx
-│   │   └── watchlist-alerts.tsx
-│   ├── lib/
-│   │   ├── api.ts              # Centralized backend URL config
-│   │   ├── firebase.ts         # Firebase initialization
-│   │   ├── firestore.ts        # Firestore CRUD helpers
-│   │   └── stockData.ts        # Stock data fetcher
-│   └── .env.local              # Environment variables
-│
-└── README.md                   # This file
+├── backend/                 # FastAPI
+│   ├── main.py              # API routes
+│   ├── features.py          # Feature flags (private / public mode)
+│   ├── marketdata/          # Providers, cache, freshness labels
+│   ├── analytics/           # Signals and their historical evidence
+│   ├── agents/              # AI assistant, free-first LLM router
+│   ├── tools/               # Price, chart, radar, news and fund tools
+│   ├── rag/                 # News index
+│   └── tests/
+├── frontend/                # Next.js (see frontend/README.md)
+│   ├── app/                 # Routes
+│   ├── components/          # Views, charts, shared UI
+│   └── lib/                 # API and user-data hooks
+├── tests/firestore/         # Security-rule tests
+├── docs/                    # Roadmap, audit, data sources, compliance
+└── CONTRIBUTING.md          # Commands and project rules
 ```
 
 ---
@@ -304,12 +265,17 @@ NEXT_PUBLIC_FIREBASE_APP_ID=your_app_id
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/` | Health check |
-| `GET` | `/stocks` | All Nifty 50 stocks (live prices) |
+| `GET` | `/stocks` | All Nifty 50 stocks |
+| `GET` | `/quotes?symbols=TCS,INFY` | Prices for several stocks in one request |
+| `GET` | `/search?q=` | Find NSE stocks by name or symbol |
+| `GET` | `/index-board` | Headline and sector indices with intraday lines |
+| `GET` | `/index-history/{key}` | Index history for charts |
+| `GET` | `/news?stock=ALL` | Headlines, with AI tone when enabled |
 | `GET` | `/indices` | Market indices (Nifty 50, Sensex, Bank Nifty, Nifty IT) |
 | `GET` | `/quote/{symbol}` | Single stock quote with price, change, volume, market cap |
 | `GET` | `/chart/{ticker}` | OHLCV + technical indicators (SMA, BB, RSI) |
 | `GET` | `/radar?stock=ALL` | Opportunity radar - deals, filings, insider trades, sentiment |
-| `GET` | `/scan?scope=nifty50` | Universe scanner - technical signal detection |
+| `GET` | `/scan?scope=nifty50` or `?symbols=TCS,INFY` | Scanner - technical signal detection |
 | `POST` | `/chat` | AI chat - multi-step reasoning with portfolio context |
 | `GET` | `/mf/search?q=` | Search mutual funds (40K+ schemes) |
 | `GET` | `/mf/nav/{code}` | Get mutual fund NAV |
@@ -358,11 +324,10 @@ User Query: "Full analysis of RELIANCE"
 | Multi-step reasoning | ❌ Single query | ✅ Chains up to 8+ tools |
 | Portfolio-aware | ❌ No portfolio context | ✅ References your holdings |
 | Source citations | ❌ No sources | ✅ Every response cites sources |
-| Live NSE data | ⚠️ Limited | ✅ Full Nifty 50/200/500 |
+| Market data | ⚠️ Limited | ✅ Any NSE stock, with source and freshness |
 | Insider trades | ❌ | ✅ Direct from NSE India |
 | Technical charts | ❌ | ✅ Interactive candlestick + indicators |
-| Universe scanner | ❌ | ✅ Scan entire Nifty index |
-| Secure Session | ⚠️ Basic | ✅ Tab closure auto-logout |
+| Scanner | ❌ | ✅ Nifty 50 or your own stocks |
 | Mutual funds | ❌ | ✅ 40,000+ schemes with NAV |
 | Indian LLM | ❌ OpenAI | ✅ Sarvam AI (Indian context) |
 

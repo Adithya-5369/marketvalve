@@ -10,18 +10,18 @@ Priorities come from `AUDIT.md`. Each item must meet the definition of done in `
 | D2 | LLM cost | Zero spend. Free providers first, Sarvam optional and last. Deterministic answers, caching, quota-aware fallback. | `llm_router`, `fast_path`; `AI_ARCHITECTURE.md` |
 | D3 | Backend host | Keep the current HF Space. No migration or redeploy without approval. Free alternatives documented. | `INFRASTRUCTURE.md` |
 | D4 | SEBI / signals | No registration. Keep predictions and signals for private experimental use behind flags, with methodology, evidence, uncertainty and disclaimers. Reassess before public or monetised use. | `features.py`, `analytics/signals.py`; `COMPLIANCE.md` |
-| D5 | Deploys and pushes | Ask before any production deploy or push. | Branch `mv2/phase0-foundation` is local only |
+| D5 | Deploys and pushes | Ask before any production deploy or push. | Work happens on `mv2/phase0-foundation` |
 
-Still needs your approval: pushing this branch, deploying `firestore.rules`, and setting `MV_AUTH_MODE` / `MV_DEPLOYMENT_MODE` on the Space.
+Still needs your approval: each push, deploying the frontend and backend, deploying `firestore.rules`, and setting `MV_AUTH_MODE` / `MV_DEPLOYMENT_MODE` on the Space.
 
 ## R1 — Foundations (next)
 
-- [ ] Choose one package manager. Delete the other two lockfiles. Upgrade `react-day-picker` to v9 (fixes the `npm ci` ERESOLVE failure).
-- [ ] Fix the 31 TypeScript errors, then turn off `ignoreBuildErrors`.
-- [ ] Route the `opportunity_radar` NSE fetchers through `marketdata.providers.nse` (shared session, breaker, cache).
+- [x] One package manager (npm). Unused packages removed, so plain `npm ci` works.
+- [x] No TypeScript errors, and the build fails on new ones.
+- [x] Route the `opportunity_radar` NSE fetchers through `marketdata.providers.nse` (shared session, breaker, cache).
 - [ ] CI with GitHub Actions: pytest, `tsc`, `next build`, `pip-audit`, `npm audit`.
-- [ ] Frontend freshness badge component (live / delayed / end of day / stale) on the dashboard, watchlist, portfolio and chart.
-- [ ] A Firebase test user plus Playwright smoke tests for the main flows (needs a test account; see D5).
+- [x] Frontend freshness badge (live / delayed / end of day / stale) on every price screen.
+- [ ] Playwright smoke tests for the main flows. The Firebase emulators provide the test user.
 
 ## R2 — AI Copilot 2.0
 
@@ -37,7 +37,7 @@ Still needs your approval: pushing this branch, deploying `firestore.rules`, and
 
 ## R3 — Research platform (ordered by value and feasibility)
 
-1. **Stock detail workspace.** Chart, indicators with confirmed and incomplete candles, corporate filings and news timeline. All of these can use existing data.
+1. **Stock detail workspace.** Done: chart, indicators, incomplete-candle note, signals with evidence, key figures, news. Left: this company's filings and deals on the same page.
 2. **Portfolio intelligence.** Transaction ledger, XIRR (deterministic and tested), allocation, concentration, drawdown, and benchmark comparison against Nifty 50.
 3. **Mutual fund research.** Fund compare, rolling returns, SIP calculator (clearly hypothetical), direct vs regular.
 4. **Screener.** Technical filters on the cached daily-bar universe. Fundamental filters wait for a licensed fundamentals source.
@@ -46,9 +46,9 @@ Still needs your approval: pushing this branch, deploying `firestore.rules`, and
 
 ## R4 — UX and design system
 
-- Run an `impeccable` / design-critique pass on the real UI once a test account exists.
-- Design tokens: colour, type, spacing, gain/loss colours, and an accessible chart palette.
-- Dense tables, command palette, and keyboard shortcuts.
+- [x] New layout and design tokens for light and dark, with checked contrast and an accessible chart palette.
+- [x] Dense tables, command palette (Ctrl K), phone layouts.
+- [ ] More shortcuts, and alerts that arrive when the app is closed (needs a free push or email service).
 
 ## Product strategy notes
 

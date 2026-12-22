@@ -8,12 +8,12 @@ Resume work from here. Update this file after each work session.
 
 | Commit | Change | Verified by |
 |---|---|---|
-| e5f7d88 | Unified market-data layer: contracts, freshness, cache/single-flight, breakers, candle-merge fix, Nifty 50 fallback | `tests/test_marketdata.py`; live smoke run |
-| d0334cd | Removed made-up MF data and made-up AI fallback; date-based MF returns; LLM router; causal backtests; indicator reference tests | `tests/test_mutual_funds.py`, `tests/test_indicators.py` |
-| e921a3b | Firebase token verification, rate limits, sync endpoints, cached scan/radar, input validation | `tests/test_auth.py`, `tests/test_api.py` |
-| 89a3b6b | Security-review fixes: X-Forwarded-For trust, bounded limiter, portfolio prompt cap | `tests/test_auth.py` |
-| ba4e643 | Frontend: Firestore chat persistence, local auth persistence, `apiFetch` with ID token, removed made-up MF buy prices | `tsc` (no new errors), `next build` |
-| 7e7ce20 | `firestore.rules`; mock-data routes return 404 | `next build` |
+| 458d6ab | Unified market-data layer: contracts, freshness, cache/single-flight, breakers, candle-merge fix, Nifty 50 fallback | `tests/test_marketdata.py`; live smoke run |
+| e2197fe | Removed made-up MF data and made-up AI fallback; date-based MF returns; LLM router; causal backtests; indicator reference tests | `tests/test_mutual_funds.py`, `tests/test_indicators.py` |
+| 38f9b42 | Firebase token verification, rate limits, sync endpoints, cached scan/radar, input validation | `tests/test_auth.py`, `tests/test_api.py` |
+| 5e83972 | Security-review fixes: X-Forwarded-For trust, bounded limiter, portfolio prompt cap | `tests/test_auth.py` |
+| 6561eb3 | Frontend: Firestore chat persistence, local auth persistence, `apiFetch` with ID token, removed made-up MF buy prices | `tsc` (no new errors), `next build` |
+| 842ffb1 | `firestore.rules`; mock-data routes return 404 | `next build` |
 
 ### Test status
 
@@ -31,7 +31,7 @@ Resume work from here. Update this file after each work session.
 - `/chat` end to end: skipped to avoid spending Sarvam credit.
 - Firestore rules: not deployed, and not tested with the emulator.
 
-## Session 2 — 2026-12-14/15 (same branch, local only, not pushed)
+## Session 2 — 2026-12-14/15 (same branch, pushed later)
 
 Owner decisions D1–D5 were resolved (see `ROADMAP.md`).
 
@@ -39,11 +39,11 @@ Owner decisions D1–D5 were resolved (see `ROADMAP.md`).
 
 | Commit | Change | Verified by |
 |---|---|---|
-| d17a447 | Feature flags (`features.py`, private/public). Evidence-based signals (`analytics/signals.py`). Chart tool uses the evidence instead of win-rate backtests. Restricted providers obey `restricted_data_sources`. | `tests/test_signals.py`, `tests/test_indicators.py` |
-| 7d87c50 | Free-first, quota-aware LLM router; `fast_path`; response cache; flag-driven prompt scope; disclaimer on every answer; `/chat` requires sign-in; `/features`, `/signals/{ticker}`; scan and radar honour flags | `tests/test_llm_router.py`, `tests/test_api.py` |
-| 091b47d | Radar headline sentiment goes through the router (was a direct, paid Sarvam call) | full backend suite |
-| c439e94 | Frontend: `useFeatures`, `RiskDisclaimer` on chat, widget, scanner, radar, market signals, chart AI and settings; scanner evidence, provisional badge, direction hidden when the flag is off; chart AI on request; chat needs sign-in | `tsc` (31, none new), `next build` |
-| 0fb4311 | Firestore rules emulator tests (7 cases) | `npm --prefix tests/firestore test` with JDK 25: 7/7 pass |
+| 6d0f595 | Feature flags (`features.py`, private/public). Evidence-based signals (`analytics/signals.py`). Chart tool uses the evidence instead of win-rate backtests. Restricted providers obey `restricted_data_sources`. | `tests/test_signals.py`, `tests/test_indicators.py` |
+| deb621b | Free-first, quota-aware LLM router; `fast_path`; response cache; flag-driven prompt scope; disclaimer on every answer; `/chat` requires sign-in; `/features`, `/signals/{ticker}`; scan and radar honour flags | `tests/test_llm_router.py`, `tests/test_api.py` |
+| 28f1dbb | Radar headline sentiment goes through the router (was a direct, paid Sarvam call) | full backend suite |
+| 13064d0 | Frontend: `useFeatures`, `RiskDisclaimer` on chat, widget, scanner, radar, market signals, chart AI and settings; scanner evidence, provisional badge, direction hidden when the flag is off; chart AI on request; chat needs sign-in | `tsc` (31, none new), `next build` |
+| 84c165d | Firestore rules emulator tests (7 cases) | `npm --prefix tests/firestore test` with JDK 25: 7/7 pass |
 
 ### Test status
 
@@ -58,10 +58,47 @@ Owner decisions D1–D5 were resolved (see `ROADMAP.md`).
 - Frontend in a real browser (needs a Firebase test account).
 - Public mode end to end (`MV_DEPLOYMENT_MODE=public`) beyond the unit and API tests.
 
+## Session 3 — 2026-12-22 (same branch, not committed yet)
+
+The owner reported that the top charts and other parts did not work, and asked for a better layout and a faster, more useful product.
+
+### What was broken
+
+| Symptom | Cause |
+|---|---|
+| Top and worst performers empty | `/stocks` returned `[]` on the deployed backend: NSE's constituents endpoint answers 404 |
+| Dashboard mini charts meaningless | Drawn from `Math.random()` |
+| Indices disappearing | One refused NSE endpoint opened a breaker shared by all of them. Breakers are now per path. |
+| Index lines empty at times | `yf.download` is not thread-safe. Calls now take a lock and go out in batches. |
+| Search results not clickable; most stocks missing | The menu closed before the click, and the list held only 50 symbols |
+| Portfolio profit wrong or 0 | The price was saved once when a holding was added. It is now always fetched. |
+| Price alerts never fired | Nothing checked them. `alert-watcher.tsx` does while the app is open. |
+| Links for symbols such as `M&M` broken; quantities cut to whole numbers | Missing URL encoding; `parseInt` |
+| BUY/SELL label on the chart page | Hardcoded and outside the feature flags. Removed. |
+
+### What changed
+
+- Backend: `/quotes`, `/search`, `/index-board`, `/index-history/{key}`, `/news`, custom lists in `/scan`, intraday and 5-year `/chart`. Slow data refreshes in the background, and headline tone never blocks a page or uses a paid provider.
+- Frontend: rebuilt on one shell, one set of tokens and shared SWR data hooks. Mock-data pages and unused components were deleted. Plotly and Recharts were replaced by Lightweight Charts.
+- Firestore document shapes are unchanged. `price_alerts` items gained an optional `triggeredAt`, and saved prices are ignored.
+
+### Test status
+
+- Backend: 92 tests passing. Frontend: 0 type errors, `npm run build` passes.
+- Browser (Firebase emulators, development server; speed, keyboard and phone widths again on the production build): every page in light, all pages at 390 px, overview and stock page in dark, sign-in, wrong password, sign-out, holdings add/edit/remove/undo, fund add, watchlist, alert trigger with a simulated price, assistant fast path, keyboard search. No console errors.
+- JavaScript per page: 1,335 KB on the live site, 322 KB now (compressed).
+
+### Not verified
+
+- Google sign-in, and real accounts with data saved by the old version (the code migrates the old fund format; it was not run on real data).
+- Browser notifications outside the page.
+- Public mode in the browser.
+- Search by a company's former name: "zomato" finds nothing because the share is now ETERNAL.
+
 ### Next
 
-1. Add `GROQ_API_KEY` and Cloudflare credentials locally and run a real `/chat` smoke test.
-2. Persist router usage counters so restarts don't reset daily budgets.
-3. Optional broker-connected data source (Upstox or Fyers) for each user's own quotes — read their terms first.
-4. R1 items in `ROADMAP.md` (package manager, TypeScript errors, CI).
-5. Needs your approval: push the branch, deploy `firestore.rules`, set `MV_AUTH_MODE` and `MV_DEPLOYMENT_MODE` on the Space.
+1. Needs your approval: commit and push, then deploy the backend before the frontend (the new frontend needs the new endpoints). The live site keeps the faults above until then.
+2. Deploy `firestore.rules`; set `MV_AUTH_MODE` and `MV_DEPLOYMENT_MODE` on the Space.
+3. Add `GROQ_API_KEY` to the Space so the assistant and headline tone use a free provider first.
+4. CI (R1), then filings and deals on the stock page (R3).
+5. Persist router usage counters so restarts don't reset daily budgets.
