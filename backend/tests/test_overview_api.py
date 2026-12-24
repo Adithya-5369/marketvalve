@@ -11,12 +11,15 @@ from marketdata import service
 from marketdata.providers import nse, yahoo
 from marketdata.resilience import TTLCache
 from marketdata.schema import SessionStatus
+from security.auth import RateLimiter
 from tools import opportunity_radar as radar
 
 
 @pytest.fixture(autouse=True)
 def stub(monkeypatch):
     service.cache._data.clear()
+    service.no_quote_cache._data.clear()
+    main.quote_limiter._hits.clear()
     main._endpoint_cache._data.clear()
     monkeypatch.setattr(service, "market_status", lambda: {
         "status": SessionStatus.CLOSED, "label": "Closed", "trade_date": "11-Dec-2026",
@@ -50,6 +53,36 @@ def test_quotes_use_one_batch_and_report_missing_symbols(monkeypatch):
     assert sorted(r["unavailable"]) == ["BAD$SYM", "GONE"]
     client.get("/quotes?symbols=TCS")
     assert calls == [["TCS", "GONE"]]  # second request came from the cache
+
+
+def test_symbols_without_data_are_not_requested_again_at_once(monkeypatch):
+    calls = []
+
+    def batch(symbols, **_):
+        calls.append(symbols)
+        return {}
+
+    monkeypatch.setattr(yahoo, "batch_bars", batch)
+    for _ in range(3):
+        assert client.get("/quotes?symbols=GONE").json()["unavailable"] == ["GONE"]
+    assert calls == [["GONE"]]
+
+
+def test_failed_batch_does_not_mark_symbols_as_missing(monkeypatch):
+    def down(symbols, **_):
+        raise yahoo.YahooUnavailable("down")
+
+    monkeypatch.setattr(yahoo, "batch_bars", down)
+    assert client.get("/quotes?symbols=TCS").json()["unavailable"] == ["TCS"]
+    monkeypatch.setattr(yahoo, "batch_bars", lambda symbols, **_: {"TCS": bars(100.0, 110.0)})
+    assert client.get("/quotes?symbols=TCS").json()["quotes"]["TCS"]["last_price"] == 110.0
+
+
+def test_quotes_are_rate_limited_per_caller(monkeypatch):
+    monkeypatch.setattr(main, "quote_limiter", RateLimiter(limit=2, window_seconds=60))
+    monkeypatch.setattr(yahoo, "batch_bars", lambda symbols, **_: {})
+    codes = [client.get(f"/quotes?symbols=GONE{i}").status_code for i in range(3)]
+    assert codes == [200, 200, 429]
 
 
 def test_refused_nse_endpoint_does_not_block_the_others(monkeypatch):

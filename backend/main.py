@@ -52,6 +52,7 @@ app.add_middleware(
 chat_limiter = RateLimiter(limit=int(os.getenv("MV_CHAT_PER_10MIN", "15")), window_seconds=600)
 chat_daily_limiter = RateLimiter(limit=int(os.getenv("MV_CHAT_PER_DAY", "60")), window_seconds=86400)
 heavy_limiter = RateLimiter(limit=10, window_seconds=60)
+quote_limiter = RateLimiter(limit=60, window_seconds=60)  # pages poll once a minute
 _endpoint_cache = TTLCache(max_entries=256)
 
 
@@ -128,8 +129,9 @@ def get_quote(symbol: str):
 
 
 @app.get("/quotes")
-def get_quotes(symbols: str):
+def get_quotes(symbols: str, request: Request):
     """Quotes for up to 60 comma-separated symbols in one call."""
+    quote_limiter.enforce(identify(request).key)
     wanted = [s for s in symbols.split(",") if s.strip()][:60]
     valid, unavailable = [], []
     for s in wanted:

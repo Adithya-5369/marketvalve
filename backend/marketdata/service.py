@@ -25,11 +25,15 @@ from .schema import Freshness, IndexQuote, Quote, SessionStatus
 logger = logging.getLogger(__name__)
 
 cache = TTLCache(max_entries=4096)
+# Symbols the last batch had no data for. Kept apart from `cache` so that
+# unknown symbols cannot push real prices out of it.
+no_quote_cache = TTLCache(max_entries=4096)
 
 QUOTE_TTL_OPEN = 15.0      # seconds, while the market is open
 QUOTE_TTL_CLOSED = 600.0   # after hours nothing changes
 STATUS_TTL = 60.0
 HISTORY_TTL = 900.0
+NO_QUOTE_TTL = 60.0        # wait before asking again for a symbol without data
 BOARD_TTL_OPEN = 60.0      # Yahoo-backed lists are delayed anyway
 REFRESH_WINDOW = 600.0     # serve delayed lists at once and refresh behind them
 
@@ -223,6 +227,11 @@ def _load_quote(symbol: str) -> Quote:
     return q
 
 
+def _recently_without_data(symbol: str) -> bool:
+    entry = no_quote_cache.peek(symbol)
+    return entry is not None and entry.age() < NO_QUOTE_TTL
+
+
 def get_quotes(symbols: list[str]) -> dict[str, Quote]:
     """Quotes for many symbols with at most one upstream batch.
 
@@ -241,11 +250,16 @@ def get_quotes(symbols: list[str]) -> dict[str, Quote]:
         else:
             missing.append(sym)
     if missing:
-        try:
-            bars = yahoo.batch_bars(missing)
-        except Exception as e:  # noqa: BLE001 - fall through to stale values
-            logger.info("batch quotes failed: %s", e)
-            bars = {}
+        bars = {}
+        to_fetch = [s for s in missing if not _recently_without_data(s)]
+        if to_fetch:
+            try:
+                bars = yahoo.batch_bars(to_fetch)
+                for sym in to_fetch:
+                    if sym not in bars:
+                        no_quote_cache.set(sym, True)
+            except Exception as e:  # noqa: BLE001 - fall through to stale values
+                logger.info("batch quotes failed: %s", e)
         now = calc.now_ist()
         for sym in missing:
             q = quote_from_history(sym, bars[sym], retrieved_at=now, status=status) if sym in bars else None
