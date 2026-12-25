@@ -18,6 +18,12 @@ This is an engineering summary of the rules found on 2026-12-14. It is **not leg
 - They sit behind feature flags. A public deployment turns them off by default.
 - **Reassess the regulatory position before any public or monetised use.** Enabling a flag in public mode is that reassessment, not a configuration detail.
 
+## Owner decision (2026-12-25)
+
+- The live site runs with `MV_DEPLOYMENT_MODE=private`, so signals, predictions, AI views and Opportunity Radar are visible to every visitor. The mode does not restrict access.
+- SEBI and data-licence questions stay open. A legal review is still needed before any commercial use.
+- Setting `MV_DEPLOYMENT_MODE=public` turns all of them off again. It also turns off prices unless `MV_FEATURE_RESTRICTED_DATA_SOURCES=1` is set.
+
 ## Feature flags (`backend/features.py`)
 
 `MV_DEPLOYMENT_MODE` selects the defaults: `private` (default) or `public`. Any flag can be overridden with `MV_FEATURE_<NAME>=1|0`. The frontend reads the result from `GET /features`; the backend enforces it.

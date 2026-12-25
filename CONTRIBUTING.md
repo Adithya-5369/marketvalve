@@ -30,7 +30,7 @@ Educational research platform for Indian markets.
   - Even in private mode: no price targets, position sizes or promises of returns.
   - Keep the risk disclaimers on AI chat, scanner, radar, signals and predictions. The wording is owner-approved: change `backend/features.py` and `frontend/lib/features.ts` together, and only on request.
   - Reassess SEBI rules before any public or monetised use (see `docs/COMPLIANCE.md`).
-- **Zero LLM spend.** New LLM calls go through `agents/llm_router.invoke`, never a provider client directly. Prefer a deterministic tool or `fast_path` when one can answer.
+- **LLM spend stays within Sarvam's prepaid credit.** Sarvam is first by the owner's choice; the free providers take over when its credit or daily budget is used up. Background work passes `free_only=True`. New LLM calls go through `agents/llm_router.invoke`, never a provider client directly. Prefer a deterministic tool or `fast_path` when one can answer.
 - **Market data access:**
   - Market data goes through `marketdata.service`, so it is cached and coalesced.
   - Never add code that evades provider blocking: no UA or IP rotation, no CAPTCHA solving.
@@ -49,12 +49,12 @@ Educational research platform for Indian markets.
 | `FIREBASE_PROJECT_ID` | Firebase project for token verification (falls back to `NEXT_PUBLIC_FIREBASE_PROJECT_ID`) |
 | `MV_DEPLOYMENT_MODE` | `private` (default; experimental features on) or `public` (off) |
 | `MV_FEATURE_<NAME>` | `1`/`0` override for one flag, e.g. `MV_FEATURE_DIRECTIONAL_SIGNALS` |
-| `MV_LLM_ORDER` | LLM provider order (default `groq,cloudflare,openrouter,gemini,sarvam`) |
+| `MV_LLM_ORDER` | LLM provider order (default `sarvam,groq,cloudflare,openrouter,gemini`) |
 | `GROQ_API_KEY`, `GROQ_MODEL` | Groq access |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_MODEL` | Cloudflare Workers AI access |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | OpenRouter (public questions only) |
 | `GOOGLE_API_KEY`, `GEMINI_MODEL` | Gemini API (public questions only) |
-| `SARVAM_API_KEY`, `SARVAM_MODEL`, `SARVAM_BASE_URL` | Sarvam (optional, paid after credit) |
+| `SARVAM_API_KEY`, `SARVAM_MODEL`, `SARVAM_BASE_URL` | Sarvam (first choice; prepaid credit) |
 | `CEREBRAS_API_KEY`, `CEREBRAS_MODEL` | Cerebras (trial credit only; not in the default order) |
 | `<PROVIDER>_DAILY_REQUESTS` | Local daily request budget per provider, e.g. `GROQ_DAILY_REQUESTS` |
 | `MV_ENABLE_NSE_WEBSITE` | `1`/`0`; turns the NSE website adapter on or off (also needs `restricted_data_sources`) |

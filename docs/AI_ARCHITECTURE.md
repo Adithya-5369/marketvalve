@@ -35,7 +35,7 @@
 
 ## Providers (verified 2026-12-14/15)
 
-Default order (`MV_LLM_ORDER`): `groq,cloudflare,openrouter,gemini,sarvam`.
+Default order (`MV_LLM_ORDER`): `sarvam,groq,cloudflare,openrouter,gemini` (owner decision, 2026-12-25). A provider that returns no text and no tool call is passed over.
 
 | Provider | Default model | Free allowance | `private_ok` | Default budget/day | Notes |
 |---|---|---|---|---|---|
@@ -43,7 +43,7 @@ Default order (`MV_LLM_ORDER`): `groq,cloudflare,openrouter,gemini,sarvam`.
 | Cloudflare Workers AI | `@cf/qwen/qwen3-30b-a3b-fp8` | 10,000 Neurons/day, reset 00:00 UTC. About 400 requests/day at 2K in / 500 out tokens on this model. | yes | 350 | Needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. Tool calling on the OpenAI endpoint was fixed in Feb 2026. Confirm the model page lists function calling before relying on it. Data-use terms not yet read. |
 | OpenRouter `:free` | none (set `OPENROUTER_MODEL`) | 20 RPM, 50/day (1,000/day after $10 lifetime credit) | **no** | 45 | Free models change often and many log prompts for training. Public questions only. |
 | Gemini API free | none (set `GEMINI_MODEL`) | Per project, shown in AI Studio; resets midnight Pacific | **no** | 200 | Free-tier inputs are used to improve products and may be human-reviewed. No users under 18. |
-| Sarvam | `sarvam-105b` | ₹100 one-time credit, then paid | yes | 200 | Last in order; optional. `SARVAM_BASE_URL` overrides the endpoint. |
+| Sarvam | `sarvam-105b` | ₹100 one-time credit, then prepaid: ₹10 input / ₹25 output per 1M tokens, introductory until the end of 2026 | yes | 200 | First in order. Reasoning is switched off: with it on, answers hit the 2,048-token output limit and came back empty. Requests fail when the credit is used up, and the next provider answers. `SARVAM_BASE_URL` overrides the endpoint. |
 | Cerebras | none | **No permanent free tier**: $5 trial credit for 30 days, card required | yes | 900 | Not in the default order. Add it to `MV_LLM_ORDER` only if you have credit. |
 
 Ruled out: **GitHub Models** (retired 2026-07-30). **Mistral** free-plan limits and data terms could not be confirmed.
@@ -60,7 +60,7 @@ Ruled out: **GitHub Models** (retired 2026-07-30). **Mistral** free-plan limits 
 
 ## Cost controls in the UI
 
-- The chart page's AI analysis runs only when the user clicks "Explain with AI".
+- The stock page's AI summary loads automatically, once per stock until the page is reloaded. The backend also shares identical questions for 5 minutes. A failed summary is retried only on request.
 - The chat input is disabled until the user signs in.
 
 ## Next steps

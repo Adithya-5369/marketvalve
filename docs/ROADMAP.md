@@ -12,6 +12,10 @@ Priorities come from `AUDIT.md`. Each item must meet the definition of done in `
 | D4 | SEBI / signals | No registration. Keep predictions and signals for private experimental use behind flags, with methodology, evidence, uncertainty and disclaimers. Reassess before public or monetised use. | `features.py`, `analytics/signals.py`; `COMPLIANCE.md` |
 | D5 | Deploys and pushes | Ask before any production deploy or push. | Work happens on `mv2/phase0-foundation` |
 
+Changed on 2026-12-25:
+- **D1 and D4:** NSE, Yahoo Finance and all experimental features are on for the live site. See `DATA_SOURCES.md` and `COMPLIANCE.md`.
+- **D2:** Sarvam is asked first, within its prepaid credit. Free providers are the fallback.
+
 Still needs your approval: each push, deploying the frontend and backend, deploying `firestore.rules`, and setting `MV_AUTH_MODE` / `MV_DEPLOYMENT_MODE` on the Space.
 
 ## R1 — Foundations (next)
@@ -26,10 +30,10 @@ Still needs your approval: each push, deploying the frontend and backend, deploy
 ## R2 — AI Copilot 2.0
 
 - [x] Deterministic fast path for price, NAV and index questions (no LLM call).
-- [x] Free-first, quota-aware LLM router (Groq, Cloudflare, OpenRouter, Gemini, Sarvam).
+- [x] Quota-aware LLM router (Sarvam, then Groq, Cloudflare, OpenRouter, Gemini).
 - [x] Move the radar sentiment step onto the router.
 - [ ] Periodic news index refresh with time-aware retrieval.
-- [x] Make the chart page's AI analysis user-triggered, not automatic.
+- [x] Automatic AI summary under the chart, cached per stock.
 - [x] Signed-in chat (`/chat` requires a verified token unless `MV_AUTH_MODE=off`).
 - [ ] Streaming (SSE), stop and regenerate.
 - [ ] Multiple conversations with search (Firestore `users/{uid}/conversations/{id}`).

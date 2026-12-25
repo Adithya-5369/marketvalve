@@ -58,7 +58,7 @@ Owner decisions D1–D5 were resolved (see `ROADMAP.md`).
 - Frontend in a real browser (needs a Firebase test account).
 - Public mode end to end (`MV_DEPLOYMENT_MODE=public`) beyond the unit and API tests.
 
-## Session 3 — 2026-12-22 (same branch, not committed yet)
+## Session 3 — 2026-12-22 (same branch)
 
 The owner reported that the top charts and other parts did not work, and asked for a better layout and a faster, more useful product.
 
@@ -95,10 +95,26 @@ The owner reported that the top charts and other parts did not work, and asked f
 - Public mode in the browser.
 - Search by a company's former name: "zomato" finds nothing because the share is now ETERNAL.
 
+## Session 4 — 2026-12-24/25
+
+### Done
+
+- README rewritten. Merged `alert-*` branches deleted.
+- `/quotes` is rate limited and remembers symbols without data.
+- Backend deployed to the Hugging Face Space. Settings: `MV_DEPLOYMENT_MODE=private`, NSE and Yahoo on, Sarvam first.
+- `google-auth` and `cryptography` added to `requirements.txt`. Sign-in checks need them, and a clean install did not have them.
+- Sarvam answers no longer come back empty (reasoning off), and an empty answer moves on to the next provider.
+- The AI summary is back under the chart.
+
+### Test status
+
+- Backend: 99 tests passing. Frontend: 0 type errors, `npm run build` passes.
+- Browser (Firebase emulators, local backend): every page loads; AI summary, its error state and retry, and AI chat answer through Sarvam.
+
 ### Next
 
-1. Needs your approval: commit and push, then deploy the backend before the frontend (the new frontend needs the new endpoints). The live site keeps the faults above until then.
-2. Deploy `firestore.rules`; set `MV_AUTH_MODE` and `MV_DEPLOYMENT_MODE` on the Space.
-3. Add `GROQ_API_KEY` to the Space so the assistant and headline tone use a free provider first.
+1. Needs your approval: upload the backend again (Sarvam fix), then merge into `main` to publish the new site.
+2. On the live site, test Google sign-in, AI chat and an account with old saved data.
+3. Deploy `firestore.rules`.
 4. CI (R1), then filings and deals on the stock page (R3).
 5. Persist router usage counters so restarts don't reset daily budgets.

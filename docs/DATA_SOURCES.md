@@ -13,6 +13,8 @@ Terms checked 2026-12-14 against official pages, listed below. Re-verify before 
 
 **Owner decision (2026-12-14):** restricted sources stay for private use and are turned off for public use. The `restricted_data_sources` flag (on in `MV_DEPLOYMENT_MODE=private`, off in `public`) disables both the NSE website adapter and Yahoo Finance. `MV_ENABLE_NSE_WEBSITE=0` still turns NSE off on its own. With the flag off, quote and history endpoints return explicit `unavailable` results; no data is made up.
 
+**Owner decision (2026-12-25):** NSE and Yahoo Finance are on for the live site, because without them it has no prices. The terms in the table above have not changed: neither source permits public display. Replace them with a licensed source before any commercial use.
+
 ## Free alternatives researched (2026-12-15)
 
 Confidence: **H** = read on an official page, **M** = official but indirect, **U** = unverified.
