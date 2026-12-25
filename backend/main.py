@@ -53,6 +53,7 @@ chat_limiter = RateLimiter(limit=int(os.getenv("MV_CHAT_PER_10MIN", "15")), wind
 chat_daily_limiter = RateLimiter(limit=int(os.getenv("MV_CHAT_PER_DAY", "60")), window_seconds=86400)
 heavy_limiter = RateLimiter(limit=10, window_seconds=60)
 quote_limiter = RateLimiter(limit=60, window_seconds=60)  # pages poll once a minute
+lookup_limiter = RateLimiter(limit=120, window_seconds=60)  # shared by the single-item lookups
 _endpoint_cache = TTLCache(max_entries=256)
 
 
@@ -65,6 +66,11 @@ def _sanitize_floats(obj):
     if isinstance(obj, (list, tuple)):
         return [_sanitize_floats(v) for v in obj]
     return obj
+
+
+def _lookup_guard(request: Request) -> None:
+    """For endpoints where the caller chooses what is requested upstream."""
+    lookup_limiter.enforce(identify(request).key)
 
 
 def _num_list(series) -> list:
@@ -116,7 +122,7 @@ def get_market_status():
     }
 
 
-@app.get("/quote/{symbol}")
+@app.get("/quote/{symbol}", dependencies=[Depends(_lookup_guard)])
 def get_quote(symbol: str):
     try:
         return service.get_quote(symbol).legacy_dict()
@@ -145,7 +151,7 @@ def get_quotes(symbols: str, request: Request):
                              "unavailable": unavailable})
 
 
-@app.get("/search")
+@app.get("/search", dependencies=[Depends(_lookup_guard)])
 def search(q: str = ""):
     """NSE shares by symbol or company name."""
     return service.search_symbols(q[:40])
@@ -203,7 +209,7 @@ def get_index_board():
         raise HTTPException(status_code=503, detail="Index data is unavailable right now.")
 
 
-@app.get("/index-history/{key}")
+@app.get("/index-history/{key}", dependencies=[Depends(_lookup_guard)])
 def get_index_history(key: str, range: Literal["1d", "1mo", "1y", "5y"] = "1d"):  # noqa: A002 - public query name
     if key not in service.YAHOO_INDEX:
         raise HTTPException(status_code=404, detail="Unknown index")
@@ -250,7 +256,7 @@ def _price_stats(df) -> dict:
     }
 
 
-@app.get("/chart/{ticker}")
+@app.get("/chart/{ticker}", dependencies=[Depends(_lookup_guard)])
 def get_chart_data(ticker: str, period: ChartPeriod = "3mo"):
     """OHLCV + indicators. The current session candle, if present, is marked
     incomplete so the UI can distinguish provisional signals."""
@@ -324,10 +330,13 @@ def get_chart_data(ticker: str, period: ChartPeriod = "3mo"):
 # Radar and scanner (expensive: shared cache, rate limited)
 # --------------------------------------------------------------------------
 
-@app.get("/news")
+@app.get("/news", dependencies=[Depends(_lookup_guard)])
 def get_news(stock: str = "ALL"):
     """Recent headlines at once; sentiment is filled in by a background job."""
-    query = stock.upper().strip()[:24]
+    try:
+        query = service.normalize_symbol(stock)
+    except service.InvalidSymbol:
+        raise HTTPException(status_code=400, detail="Invalid NSE symbol")
     rows, pending = news_with_sentiment("" if query == "ALL" else query)
     labelled = features.enabled("directional_signals")
     if not labelled:
@@ -542,12 +551,12 @@ def chat(query: Query, request: Request):
 # Mutual funds
 # --------------------------------------------------------------------------
 
-@app.get("/mf/search")
+@app.get("/mf/search", dependencies=[Depends(_lookup_guard)])
 def mf_search(q: str = ""):
     return search_mutual_funds(q) if q else []
 
 
-@app.get("/mf/nav/{scheme_code}")
+@app.get("/mf/nav/{scheme_code}", dependencies=[Depends(_lookup_guard)])
 def mf_nav(scheme_code: str):
     return get_fund_nav(scheme_code)
 

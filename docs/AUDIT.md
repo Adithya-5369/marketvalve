@@ -1,7 +1,7 @@
 # MarketValve audit — Phase 0
 
 Audit date: 2026-12-14. Baseline: commit `8438fca` (main).
-Method: full reading of backend and the frontend data, auth and chat paths. The backend was run locally and live providers were called a few times. The frontend was type-checked and built. Status: **Fixed** means fixed on branch `mv2/phase0-foundation`. Each fixed item has a test unless noted.
+Method: full reading of backend and the frontend data, auth and chat paths. The backend was run locally and live providers were called a few times. The frontend was type-checked and built. Status: **Fixed** means fixed in version 2.0. Each fixed item has a test unless noted.
 
 ## Baseline measurements
 

@@ -10,7 +10,7 @@ Priorities come from `AUDIT.md`. Each item must meet the definition of done in `
 | D2 | LLM cost | Zero spend. Free providers first, Sarvam optional and last. Deterministic answers, caching, quota-aware fallback. | `llm_router`, `fast_path`; `AI_ARCHITECTURE.md` |
 | D3 | Backend host | Keep the current HF Space. No migration or redeploy without approval. Free alternatives documented. | `INFRASTRUCTURE.md` |
 | D4 | SEBI / signals | No registration. Keep predictions and signals for private experimental use behind flags, with methodology, evidence, uncertainty and disclaimers. Reassess before public or monetised use. | `features.py`, `analytics/signals.py`; `COMPLIANCE.md` |
-| D5 | Deploys and pushes | Ask before any production deploy or push. | Work happens on `mv2/phase0-foundation` |
+| D5 | Deploys and pushes | Ask before any production deploy or push. | Work happens on short-lived branches |
 
 Changed on 2026-12-25:
 - **D1 and D4:** NSE, Yahoo Finance and all experimental features are on for the live site. See `DATA_SOURCES.md` and `COMPLIANCE.md`.

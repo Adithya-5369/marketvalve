@@ -108,12 +108,12 @@ The owner reported that the top charts and other parts did not work, and asked f
 
 ### Test status
 
-- Backend: 99 tests passing. Frontend: 0 type errors, `npm run build` passes.
+- Backend: 109 tests passing. Frontend: 0 type errors, `npm run build` passes.
 - Browser (Firebase emulators, local backend): every page loads; AI summary, its error state and retry, and AI chat answer through Sarvam.
 
 ### Next
 
-1. Needs your approval: upload the backend again (Sarvam fix), then merge into `main` to publish the new site.
+1. Done on 2026-12-25: backend uploaded and the new site published from `main`.
 2. On the live site, test Google sign-in, AI chat and an account with old saved data.
 3. Deploy `firestore.rules`.
 4. CI (R1), then filings and deals on the stock page (R3).

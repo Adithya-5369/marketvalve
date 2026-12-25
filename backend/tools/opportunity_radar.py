@@ -17,6 +17,7 @@ from langchain_core.tools import tool
 from agents import llm_router
 from marketdata import calc, service
 from marketdata.providers import nse
+from marketdata.resilience import TTLCache
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -307,6 +308,12 @@ def fetch_market_news() -> list[dict]:
 
 
 _classify_lock = threading.Lock()
+_classify_attempts = TTLCache(max_entries=2048)  # headline -> time of the last attempt
+
+
+def _classification_due(title: str) -> bool:
+    entry = _classify_attempts.peek(title[:100])
+    return entry is None or entry.age() > 600
 
 
 def _classify(articles: list[dict]) -> None:
@@ -327,7 +334,8 @@ def news_with_sentiment(query: str = "", limit: int = 40) -> tuple[list[dict], b
     """Headlines with any known sentiment, without waiting for the LLM.
 
     Returns (rows, pending). Unclassified headlines have sentiment None and are
-    classified in the background, at most once every ten minutes per headline set.
+    classified in the background. Each headline is tried at most once every ten
+    minutes, whichever search asks for it.
     """
     articles = fetch_market_news()
     if not _is_all(query):
@@ -336,12 +344,11 @@ def news_with_sentiment(query: str = "", limit: int = 40) -> tuple[list[dict], b
     articles = articles[:limit]
     known = _load_sentiment_cache()
     missing = [a for a in articles if a["title"][:100] not in known]
-    if missing:
-        attempt = f"classify:{hash(tuple(a['title'] for a in missing))}"
-        entry = service.cache.peek(attempt)
-        if entry is None or entry.age() > 600:
-            service.cache.set(attempt, True)
-            threading.Thread(target=_classify, args=(missing,), daemon=True).start()
+    due = [a for a in missing if _classification_due(a["title"])]
+    if due:
+        for a in due:
+            _classify_attempts.set(a["title"][:100], True)
+        threading.Thread(target=_classify, args=(due,), daemon=True).start()
     rows = []
     for a in articles:
         r = known.get(a["title"][:100]) or {}

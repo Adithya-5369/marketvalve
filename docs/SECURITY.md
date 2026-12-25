@@ -1,11 +1,11 @@
 # Security
 
-## Controls in place (branch `mv2/phase0-foundation`)
+## Controls in place
 
 | Area | Control | Where |
 |---|---|---|
 | API authentication | The backend verifies Firebase ID tokens against Google public certs, checking signature, `aud`, `iss`, `exp` and `sub`. The mode is set by `MV_AUTH_MODE` (`off`, `optional`, `required`). | `backend/security/auth.py` |
-| Abuse and cost control | Sliding-window limits per uid, or per client IP for anonymous callers. The IP is taken from the trusted-proxy position in X-Forwarded-For (`MV_TRUSTED_PROXY_HOPS`). The limiter's memory is bounded. Batch quotes allow 60 requests a minute, and a symbol without data is not requested from the provider again for 60 seconds. | `security/auth.py`, `main.py` |
+| Abuse and cost control | Sliding-window limits per uid, or per client IP for anonymous callers. The IP is taken from the trusted-proxy position in X-Forwarded-For (`MV_TRUSTED_PROXY_HOPS`). The limiter's memory is bounded. Batch quotes allow 60 requests a minute, and the other lookups (quote, chart, index history, search, news, funds) share 120. Each headline is sent for AI classification at most once every ten minutes. In batch quotes, a symbol without data is not requested from the provider again for 60 seconds. | `security/auth.py`, `main.py` |
 | Input validation | Pydantic limits on chat payloads, symbol regex, MF scheme codes must be digits, chart period is an enum. | `main.py`, `marketdata/service.py`, `tools/mutual_funds.py` |
 | Injection | mfapi query sent as encoded params instead of URL interpolation. Prompt-injection fencing of tool data. Portfolio text sanitised and length-capped. | `tools/mutual_funds.py`, `agents/market_agent.py` |
 | Data isolation | Owner-only Firestore rules with a document shape check. | `firestore.rules` (**not deployed yet**) |

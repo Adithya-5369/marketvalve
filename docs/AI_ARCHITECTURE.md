@@ -35,7 +35,7 @@
 
 ## Providers (verified 2026-12-14/15)
 
-Default order (`MV_LLM_ORDER`): `sarvam,groq,cloudflare,openrouter,gemini` (owner decision, 2026-12-25). A provider that returns no text and no tool call is passed over.
+Default order (`MV_LLM_ORDER`): `sarvam,groq,cloudflare,openrouter,gemini` (owner decision, 2026-12-25). A provider that returns no text and no tool call is passed over. Every question a user types counts as private, so providers with `private_ok` = no never receive one.
 
 | Provider | Default model | Free allowance | `private_ok` | Default budget/day | Notes |
 |---|---|---|---|---|---|

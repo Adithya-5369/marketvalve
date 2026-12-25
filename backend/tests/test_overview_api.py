@@ -20,6 +20,8 @@ def stub(monkeypatch):
     service.cache._data.clear()
     service.no_quote_cache._data.clear()
     main.quote_limiter._hits.clear()
+    main.lookup_limiter._hits.clear()
+    radar._classify_attempts._data.clear()
     main._endpoint_cache._data.clear()
     monkeypatch.setattr(service, "market_status", lambda: {
         "status": SessionStatus.CLOSED, "label": "Closed", "trade_date": "11-Dec-2026",
@@ -190,6 +192,40 @@ def test_news_returns_headlines_before_they_are_classified(monkeypatch):
     monkeypatch.setattr(radar, "_classify", lambda articles: None)
     r = client.get("/news").json()
     assert r["items"][0]["title"] == "TCS wins order" and r["items"][0]["sentiment"] is None
+
+
+def test_each_headline_is_sent_for_classification_once(monkeypatch):
+    sent = []
+
+    class Now:
+        def __init__(self, target, args, daemon):
+            self.run = lambda: target(*args)
+
+        def start(self):
+            self.run()
+
+    other = {**ARTICLE, "title": "Infosys and TCS results"}
+    monkeypatch.setattr(radar, "fetch_market_news", lambda: [ARTICLE, other])
+    monkeypatch.setattr(radar, "_load_sentiment_cache", dict)
+    monkeypatch.setattr(radar, "_classify", lambda articles: sent.extend(a["title"] for a in articles))
+    monkeypatch.setattr(radar.threading, "Thread", Now)
+    for stock in ("TCS", "INFOSYS", "ALL"):  # different subsets of the same headlines
+        client.get(f"/news?stock={stock}")
+    assert sorted(sent) == ["Infosys and TCS results", "TCS wins order"]
+
+
+def test_news_rejects_text_that_is_not_a_symbol():
+    assert client.get("/news", params={"stock": "a b$"}).status_code == 400
+
+
+@pytest.mark.parametrize("path", [
+    "/quote/TCS", "/search?q=tcs", "/chart/TCS", "/index-history/NIFTY 50", "/news", "/mf/search?q=x", "/mf/nav/1",
+])
+def test_lookups_are_rate_limited_per_caller(monkeypatch, path):
+    used_up = RateLimiter(limit=1, window_seconds=60)
+    used_up.enforce("ip:testclient")
+    monkeypatch.setattr(main, "lookup_limiter", used_up)
+    assert client.get(path).status_code == 429
 
 
 def test_news_lists_a_retitled_live_blog_once(monkeypatch):

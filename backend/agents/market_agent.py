@@ -174,11 +174,11 @@ def _run(query: str, portfolio: list | None, history: list | None) -> dict:
         return quick
 
     portfolio_ctx, _ = _portfolio_context(portfolio)
-    private = bool(portfolio_ctx or history)
+    has_context = bool(portfolio_ctx or history)
 
     # 2. Identical context-free questions within a few minutes share one answer.
     cache_key = None
-    if not private:
+    if not has_context:
         cache_key = re.sub(r"\s+", " ", query.lower().strip())
         hit = _response_cache.peek(cache_key)
         if hit is not None and hit.age() < RESPONSE_CACHE_TTL:
@@ -197,9 +197,10 @@ def _run(query: str, portfolio: list | None, history: list | None) -> dict:
         if name not in providers_used:
             providers_used.append(name)
 
+    # People type personal details, so every question counts as private.
     try:
         for _ in range(MAX_STEPS):
-            response = llm_router.invoke(messages, tools=tools, private_context=private, on_provider=note_provider)
+            response = llm_router.invoke(messages, tools=tools, private_context=True, on_provider=note_provider)
             messages.append(response)
             if not getattr(response, "tool_calls", None):
                 final_text = response.content or ""
@@ -223,7 +224,7 @@ def _run(query: str, portfolio: list | None, history: list | None) -> dict:
         else:
             # Step budget exhausted: ask for an answer from what was gathered, no more tools.
             messages.append(HumanMessage(content="Answer now using only the tool data above. If something is missing, say it is unavailable."))
-            final = llm_router.invoke(messages, tools=None, private_context=private, on_provider=note_provider)
+            final = llm_router.invoke(messages, tools=None, private_context=True, on_provider=note_provider)
             final_text = final.content or ""
     except llm_router.NoProviderAvailable as e:
         logger.error("No LLM provider available: %s", e)

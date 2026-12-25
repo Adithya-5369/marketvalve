@@ -38,7 +38,7 @@ Educational research platform for Indian markets.
 - **User privacy:**
   - User data lives only under `users/{uid}`.
   - Never log holdings or chat content.
-  - Never send private context to LLM providers marked `private_ok=False`.
+  - Never send private context to LLM providers marked `private_ok=False`. Everything a user types in chat counts as private.
 - **Backend endpoints are sync `def`**, because the providers are blocking libraries.
 - **Git and deploys:** work on branches; do not push to `main` or deploy without the owner's approval.
 

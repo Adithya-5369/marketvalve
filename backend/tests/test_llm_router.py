@@ -115,6 +115,17 @@ def test_private_context_skips_training_providers(monkeypatch):
     assert llm_router.invoke([], private_context=False).content == "or"
 
 
+def test_typed_questions_never_go_to_training_providers(monkeypatch):
+    from agents import market_agent
+    monkeypatch.setenv("MV_LLM_ORDER", "gemini,groq")
+    monkeypatch.setenv("GOOGLE_API_KEY", "x")
+    monkeypatch.setenv("GEMINI_MODEL", "some-model")
+    monkeypatch.setenv("GROQ_API_KEY", "x")
+    calls = _stub(monkeypatch, {"gemini": lambda m: _Resp("gemini"), "groq": lambda m: _Resp("groq")})
+    market_agent.run_agent("I earn 9 lakh and owe 4 lakh, how do index funds work?")
+    assert calls == ["groq"]
+
+
 def test_daily_budget_is_enforced(monkeypatch):
     monkeypatch.setenv("MV_LLM_ORDER", "groq")
     monkeypatch.setenv("GROQ_API_KEY", "x")
