@@ -208,3 +208,6 @@ export const stockHref = (symbol: string) => `/chart-analysis?stock=${encodeURIC
 
 /** Accepts what people type ("tcs.ns", " M&M ") and returns the NSE symbol. */
 export const cleanSymbol = (text: string) => text.trim().toUpperCase().replace(/\.(NS|BO)$/, "")
+
+/** Same rule as SYMBOL_RE in backend/marketdata/service.py. */
+export const isSymbol = (text: string) => /^[A-Z0-9][A-Z0-9&-]{0,19}$/.test(text)

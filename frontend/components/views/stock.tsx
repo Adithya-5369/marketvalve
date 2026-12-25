@@ -6,7 +6,7 @@ import dynamic from "next/dynamic"
 import { Bell, Bot, Star } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { directionClass, formatCompact, formatMoney, formatNumber, formatPct, formatPrice, formatQty, formatSigned, formatSignedMoney, timeAgo } from "@/lib/format"
-import { cleanSymbol, useChart, useNews, useQuotes, useSymbolSearch, type ChartPeriod } from "@/lib/market"
+import { cleanSymbol, isSymbol, useChart, useNews, useQuotes, useSymbolSearch, type ChartPeriod } from "@/lib/market"
 import { useValuedStocks, useWatchlist } from "@/lib/user-data"
 import { useFeatures } from "@/lib/features"
 import { askAI } from "@/lib/chat"
@@ -55,11 +55,20 @@ export function StockView({ stock }: { stock?: string }) {
 
   // Without a stock in the address, open the one viewed last.
   useEffect(() => {
-    const next = stock ? cleanSymbol(stock) : localStorage.getItem(LAST_STOCK_KEY) || "RELIANCE"
+    const saved = localStorage.getItem(LAST_STOCK_KEY) || ""
+    const next = stock ? cleanSymbol(stock) : isSymbol(saved) ? saved : "RELIANCE"
     setSymbol(next)
-    if (stock) localStorage.setItem(LAST_STOCK_KEY, next)
+    if (stock && isSymbol(next)) localStorage.setItem(LAST_STOCK_KEY, next)
   }, [stock])
 
+  // The address can hold any text, and the page sends the symbol to the assistant.
+  if (symbol && !isSymbol(symbol)) {
+    return (
+      <Panel>
+        <EmptyState title="That is not an NSE symbol">Search by company name or symbol (Ctrl K).</EmptyState>
+      </Panel>
+    )
+  }
   return <div className="space-y-4">{symbol && <Stock key={symbol} symbol={symbol} />}</div>
 }
 
@@ -112,7 +121,7 @@ function Stock({ symbol }: { symbol: string }) {
       </header>
 
       <ChartPanel symbol={symbol} />
-      <AISummary symbol={symbol} />
+      {daily && !daily.error && <AISummary symbol={symbol} />}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="space-y-4">
