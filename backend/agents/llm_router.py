@@ -1,4 +1,4 @@
-"""Provider-independent, quota-aware LLM routing (free providers first).
+"""Provider-independent, quota-aware LLM routing.
 
 Every provider here exposes an OpenAI-compatible chat endpoint, so one client
 class (langchain ChatOpenAI) covers all of them. For each request, providers
@@ -9,7 +9,10 @@ are tried in MV_LLM_ORDER order and skipped when:
   * the local daily request budget for that provider is used up,
   * the provider recently answered 429 (cool-down), or
   * its circuit breaker is open after repeated errors.
-Sarvam is paid after a one-time credit, so it is last in the default order.
+A provider that answers with no text and no tool call is passed over too.
+Sarvam is the owner's first choice. It runs on prepaid credit and refuses
+requests when that is used up; the free providers then take over. Background
+work passes free_only=True and never spends the credit.
 Cerebras is trial credit only (card required), so it is not in the default
 order; add it to MV_LLM_ORDER explicitly if you have credit.
 
@@ -41,6 +44,7 @@ class ProviderSpec:
     private_ok: bool            # False: free tier may train on / review inputs
     daily_requests: int         # local budget; override with <NAME>_DAILY_REQUESTS
     free: bool = True
+    extra_body: dict | None = None  # provider-specific request fields
 
 
 PROVIDERS: dict[str, ProviderSpec] = {
@@ -56,10 +60,13 @@ PROVIDERS: dict[str, ProviderSpec] = {
     "gemini": ProviderSpec("gemini", "https://generativelanguage.googleapis.com/v1beta/openai/", "GOOGLE_API_KEY",
                            "GEMINI_MODEL", "", private_ok=False, daily_requests=200),
     "sarvam": ProviderSpec("sarvam", "https://api.sarvam.ai/v1", "SARVAM_API_KEY", "SARVAM_MODEL",
-                           "sarvam-105b", private_ok=True, daily_requests=200, free=False),
+                           "sarvam-105b", private_ok=True, daily_requests=200, free=False,
+                           # Reasoning is on by default and can use the whole output limit,
+                           # which leaves the answer empty. None turns it off.
+                           extra_body={"reasoning_effort": None}),
 }
 
-DEFAULT_ORDER = "groq,cloudflare,openrouter,gemini,sarvam"
+DEFAULT_ORDER = "sarvam,groq,cloudflare,openrouter,gemini"
 COOLDOWN_DEFAULT = 90.0
 
 _breakers = {name: CircuitBreaker(f"llm:{name}", failure_threshold=3, reset_after=120) for name in PROVIDERS}
@@ -153,7 +160,7 @@ def _client(spec: ProviderSpec, with_tools: bool, tools: list | None):
     from langchain_openai import ChatOpenAI
 
     llm = ChatOpenAI(model=model, api_key=os.getenv(spec.key_env), base_url=_base_url(spec),
-                     temperature=0.1, timeout=60, max_retries=0)
+                     temperature=0.1, timeout=60, max_retries=0, extra_body=spec.extra_body)
     client = llm.bind_tools(tools) if (with_tools and tools) else llm
     _clients[key] = client
     return client
@@ -202,6 +209,10 @@ def invoke(messages: list, *, tools: list | None = None, private_context: bool =
                 _record_rate_limit(name, retry)
             logger.warning("LLM provider %s failed: %s", name, type(e).__name__)
             errors.append(f"{name}: {type(e).__name__}")
+            continue
+        if not getattr(result, "tool_calls", None) and not str(result.content or "").strip():
+            logger.warning("LLM provider %s returned an empty answer", name)
+            errors.append(f"{name}: empty answer")
             continue
         if on_provider:
             on_provider(name)

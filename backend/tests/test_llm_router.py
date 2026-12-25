@@ -56,6 +56,7 @@ def test_no_keys_raises_no_provider():
 
 
 def test_order_and_fallthrough_on_error(monkeypatch):
+    monkeypatch.setenv("MV_LLM_ORDER", "groq,sarvam")
     monkeypatch.setenv("GROQ_API_KEY", "x")
     monkeypatch.setenv("SARVAM_API_KEY", "x")
 
@@ -68,6 +69,39 @@ def test_order_and_fallthrough_on_error(monkeypatch):
     assert r.content == "ok"
     assert calls == ["groq", "sarvam"]
     assert used == ["sarvam"]
+
+
+def test_sarvam_is_asked_first_by_default(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "x")
+    monkeypatch.setenv("SARVAM_API_KEY", "x")
+    calls = _stub(monkeypatch, {"groq": lambda m: _Resp("groq"), "sarvam": lambda m: _Resp("sarvam")})
+    assert llm_router.invoke([], private_context=False).content == "sarvam"
+    assert calls == ["sarvam"]
+
+
+def test_empty_answer_falls_through_to_next_provider(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "x")
+    monkeypatch.setenv("SARVAM_API_KEY", "x")
+    calls = _stub(monkeypatch, {"sarvam": lambda m: _Resp("  "), "groq": lambda m: _Resp("ok")})
+    used = []
+    assert llm_router.invoke([], private_context=False, on_provider=used.append).content == "ok"
+    assert calls == ["sarvam", "groq"]
+    assert used == ["groq"]
+
+
+def test_tool_call_without_text_is_a_valid_answer(monkeypatch):
+    monkeypatch.setenv("SARVAM_API_KEY", "x")
+    asked = _Resp("")
+    asked.tool_calls = [{"name": "price_fetch", "args": {}, "id": "1"}]
+    _stub(monkeypatch, {"sarvam": lambda m: asked})
+    assert llm_router.invoke([], private_context=False) is asked
+
+
+def test_sarvam_reasoning_is_off(monkeypatch):
+    # Its reasoning can use the whole output limit and leave the answer empty.
+    monkeypatch.setenv("SARVAM_API_KEY", "x")
+    client = llm_router._client(llm_router.PROVIDERS["sarvam"], False, None)
+    assert client.extra_body == {"reasoning_effort": None}
 
 
 def test_private_context_skips_training_providers(monkeypatch):
