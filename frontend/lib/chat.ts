@@ -11,7 +11,7 @@ export type ChatMessage = {
   reasoning_steps?: string[]
   tools_used?: number
 }
-type ChatReply = { response?: string; sources?: string[]; reasoning_steps?: string[]; tools_used?: number }
+export type ChatReply = { response?: string; sources?: string[]; reasoning_steps?: string[]; tools_used?: number; error?: string }
 
 const MAX_SAVED_MESSAGES = 100
 const MAX_CONTEXT_MESSAGES = 10

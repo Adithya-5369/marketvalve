@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Change, EmptyState, ErrorState, FreshnessTag, Panel, RowsSkeleton, Segmented } from "@/components/panel"
 import { RangeBar } from "@/components/charts/small"
+import { AISummary } from "@/components/ai-summary"
 import { SignalsPanel } from "@/components/signals"
 import type { Overlay } from "@/components/charts/price-chart"
 
@@ -111,6 +112,7 @@ function Stock({ symbol }: { symbol: string }) {
       </header>
 
       <ChartPanel symbol={symbol} />
+      <AISummary symbol={symbol} />
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="space-y-4">
