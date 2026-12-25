@@ -16,3 +16,5 @@ ta
 numpy
 python-dotenv
 lxml
+google-auth
+cryptography
