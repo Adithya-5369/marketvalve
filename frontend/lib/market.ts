@@ -112,12 +112,36 @@ export type Signal = {
   key: string
   type: string
   detail: string
+  /** The pattern in plain words. */
+  meaning?: string
   direction: "bullish" | "bearish" | "neutral"
   evidence?: Record<string, SignalEvidence>
 }
 export type SignalReport = { symbol: string; as_of: string; confirmed: boolean; signals: Signal[]; methodology: string | null }
 
-export type ScanRow = { symbol: string; price: number; rsi: number | null; as_of: string; confirmed: boolean; signals: Signal[] }
+export type ScanRow = {
+  symbol: string
+  name: string | null
+  price: number
+  rsi: number | null
+  as_of: string
+  confirmed: boolean
+  change_pct: number | null
+  /** Latest volume divided by the average of the 20 sessions before it. */
+  volume_ratio: number | null
+  high_52w: number
+  low_52w: number
+  from_high_pct: number | null
+  from_low_pct: number | null
+  high_20d: number
+  low_20d: number
+  from_sma50_pct: number | null
+  from_sma200_pct: number | null
+  usual_range_pct: number | null
+  returns: Record<"1w" | "1mo" | "3mo" | "1y", number | null>
+  next_event: { date: string; title: string; kind: CompanyEvent["kind"] } | null
+  signals: Signal[]
+}
 export type Scan = {
   date: string
   scope: string
@@ -127,7 +151,27 @@ export type Scan = {
   total_in_universe: number
   scanned: number
   errors: number
+  failed: string[]
+  too_new: string[]
+  /** Stocks with a pattern on the latest bar, and the rest. */
   alerts: ScanRow[]
+  others: ScanRow[]
+  as_of: string | null
+  breadth: {
+    stocks: number
+    up: number
+    down: number
+    above_sma50: number
+    above_sma200: number
+    with_sma200: number
+    near_high: number
+    near_low: number
+    unusual_volume: number
+    near_pct: number
+  }
+  nifty_1mo_pct: number | null
+  source: string
+  gaps: Gap[]
   stale: boolean
 }
 

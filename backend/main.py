@@ -23,10 +23,10 @@ from pydantic import AwareDatetime, BaseModel, Field
 
 import features
 from agents import llm_router
-from analytics import my_day, portfolio_check
+from analytics import my_day, portfolio_check, stock_facts
 from analytics import signals as signals_mod
 from agents.market_agent import run_agent
-from marketdata import calc, disclosures, service
+from marketdata import calc, companies, disclosures, service
 from marketdata.resilience import TTLCache
 from marketdata.schema import SessionStatus
 from security.auth import Identity, RateLimiter, identify
@@ -242,24 +242,6 @@ def _intraday_chart(symbol: str, period: str) -> dict:
     })
 
 
-def _price_stats(df) -> dict:
-    """52-week range, average volume and price returns from daily bars."""
-    close = df["Close"].astype(float).dropna()
-    last_day = close.index[-1]
-    year = df[df.index > last_day - pd.DateOffset(years=1)]
-
-    def change_since(offset) -> float | None:
-        before = close[close.index <= last_day - offset]
-        return calc.compute_change(float(close.iloc[-1]), float(before.iloc[-1]))[1] if len(before) else None
-
-    return {
-        "high_52w": round(float(year["High"].max()), 2), "low_52w": round(float(year["Low"].min()), 2),
-        "avg_volume_20d": calc.to_int(df["Volume"].tail(20).mean()),
-        "returns": {"1w": change_since(pd.DateOffset(weeks=1)), "1mo": change_since(pd.DateOffset(months=1)),
-                    "3mo": change_since(pd.DateOffset(months=3)), "1y": change_since(pd.DateOffset(years=1))},
-    }
-
-
 @app.get("/chart/{ticker}", dependencies=[Depends(_lookup_guard)])
 def get_chart_data(ticker: str, period: ChartPeriod = "3mo"):
     """OHLCV + indicators. The current session candle, if present, is marked
@@ -300,7 +282,7 @@ def get_chart_data(ticker: str, period: ChartPeriod = "3mo"):
         prev_close = float(valid.iloc[-2]) if len(valid) > 1 else None
     change, pct = calc.compute_change(last_price, prev_close)
 
-    stats = _price_stats(df)
+    stats = stock_facts.price_stats(df)
     shown = df.index > df.index[-1] - pd.DateOffset(months=_PERIOD_MONTHS[period])
     df, close, sma20, sma50, rsi = df[shown], close[shown], sma20[shown], sma50[shown], rsi[shown]
     bb_upper, bb_lower = bb.bollinger_hband()[shown], bb.bollinger_lband()[shown]
@@ -403,7 +385,7 @@ def _bar_confirmed(df) -> bool:
 
 
 def _signal_payload(df, sig, *, with_direction: bool, with_evidence: bool) -> dict:
-    item = {"key": sig.key, "type": sig.label, "detail": sig.describe,
+    item = {"key": sig.key, "type": sig.label, "detail": sig.describe, "meaning": signals_mod.MEANINGS[sig.key],
             "direction": sig.direction if with_direction else "neutral"}
     if with_evidence:
         ev = signals_mod.evidence(df, sig.key)
@@ -413,12 +395,11 @@ def _signal_payload(df, sig, *, with_direction: bool, with_evidence: bool) -> di
 
 
 def _scan_symbol(symbol: str) -> dict | None:
+    """Figures and patterns of one stock, or None when its history is too short."""
     df = service.get_history(symbol, period="2y").dropna(subset=["Close"])
     if len(df) < 60:
         return None
     found = signals_mod.latest_signals(df)
-    if not found:
-        return None
     with_dir = features.enabled("directional_signals")
     with_ev = features.enabled("signal_evidence")
     rsi = calc.to_float(ta_lib.momentum.RSIIndicator(close=df["Close"].astype(float), window=14).rsi().iloc[-1])
@@ -428,8 +409,27 @@ def _scan_symbol(symbol: str) -> dict | None:
         "rsi": round(rsi, 1) if rsi is not None else None,
         "as_of": df.index[-1].strftime("%Y-%m-%d"),
         "confirmed": _bar_confirmed(df),
+        **stock_facts.facts(df),
         "signals": [_signal_payload(df, s, with_direction=with_dir, with_evidence=with_ev) for s in found],
     }
+
+
+def _next_dates() -> tuple[dict[str, dict], bool]:
+    """The next announced date of each company, and whether NSE's calendar answered in full."""
+    today = calc.now_ist().date()
+    events, complete = disclosures.company_events()  # sorted by date
+    upcoming: dict[str, dict] = {}
+    for e in events:
+        if e["date"] >= today:
+            upcoming.setdefault(e["symbol"], {"date": e["date"].isoformat(), "title": e["title"], "kind": e["kind"]})
+    return upcoming, complete
+
+
+def _nifty_month_change() -> float | None:
+    try:
+        return stock_facts.price_stats(service.get_index_history("NIFTY 50", "1y"))["returns"]["1mo"]
+    except Exception:  # noqa: BLE001 - the comparison is then left out
+        return None
 
 
 @app.get("/signals/{ticker}")
@@ -474,7 +474,7 @@ def scan_nse_universe(scope: str = "nifty200", symbols: str = "", _: Identity = 
         raise HTTPException(status_code=400, detail="No valid NSE symbols to scan")
 
     def _load():
-        scope_used, note = index_name, None
+        scope_used, note, names = index_name, None, {}
         if custom:
             tickers, scope_used = sorted(set(custom)), "Your stocks"
         else:
@@ -487,22 +487,31 @@ def scan_nse_universe(scope: str = "nifty200", symbols: str = "", _: Identity = 
                 scope_used = "NIFTY 50"
                 note = f"{index_name} constituents are unavailable right now; scanned NIFTY 50 instead."
             tickers = [r["symbol"] for r in rows]
+            names = {r["symbol"]: r.get("name") for r in rows}
         if not tickers:
             raise LookupError(f"universe {index_name} unavailable")
         try:
             service.preload_histories(tickers, "2y")
         except Exception:  # noqa: BLE001 - symbols are then loaded one by one
             logger.info("batch history failed; loading symbols one by one")
-        alerts, errors = [], 0
+        found, too_new, failed = [], [], []
         with ThreadPoolExecutor(max_workers=4) as pool:  # bounded upstream concurrency
             futures = {pool.submit(_scan_symbol, t): t for t in tickers}
-            for f in futures:
+            for f, ticker in futures.items():
                 try:
                     r = f.result(timeout=60)
                     if r:
-                        alerts.append(r)
+                        found.append(r)
+                    else:
+                        too_new.append(ticker)
                 except Exception:  # noqa: BLE001
-                    errors += 1
+                    failed.append(ticker)
+        dates, dates_complete = _next_dates()
+        for r in found:
+            r["name"] = names.get(r["symbol"]) or companies.name_of(r["symbol"])
+            r["next_event"] = dates.get(r["symbol"])
+        found.sort(key=lambda r: (len(r["signals"]), abs(r["change_pct"] or 0)), reverse=True)
+        alerts = [r for r in found if r["signals"]]
         return {
             "date": calc.now_ist().strftime("%d %b %Y %H:%M IST"),
             "scope": scope_used,
@@ -512,10 +521,18 @@ def scan_nse_universe(scope: str = "nifty200", symbols: str = "", _: Identity = 
             "methodology": signals_mod.METHODOLOGY if features.enabled("signal_evidence") else None,
             "disclaimer": features.DISCLAIMER_SHORT,
             "total_in_universe": len(tickers),
-            "scanned": len(tickers) - errors,
-            "errors": errors,
+            "scanned": len(tickers) - len(failed),
+            "errors": len(failed),
+            "failed": failed,
             "total_alerts": len(alerts),
-            "alerts": sorted(alerts, key=lambda x: len(x["signals"]), reverse=True),
+            "alerts": alerts,
+            "others": [r for r in found if not r["signals"]],
+            "too_new": too_new,
+            "as_of": max((r["as_of"] for r in found), default=None),
+            "breadth": stock_facts.breadth(found),
+            "nifty_1mo_pct": _nifty_month_change(),
+            "source": "yahoo_finance",
+            "gaps": [] if dates_complete else ["events"],
         }
 
     try:

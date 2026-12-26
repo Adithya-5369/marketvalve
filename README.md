@@ -18,7 +18,7 @@ Research platform for the Indian stock market: live and delayed prices, charts, 
 | **Why did it move?** | What was published around a stock's move, next to its sector and the market. Says so when no clear reason is found |
 | **AI summary** | A reading of the chart under every stock, with the evidence for and against |
 | **AI assistant** | Answers questions about stocks, funds, news and your own holdings, and lists its sources |
-| **Scanner** | Finds RSI, MACD, moving-average, volume and breakout patterns in the Nifty 50 or your own stocks |
+| **Scanner** | Finds RSI, MACD, moving-average, volume and breakout patterns in the Nifty 50 or your own stocks, says what each means, and shows trend, volume, 52-week range and coming dates for every stock |
 | **Signals** | Shows what happened after the same signal in the past, compared with the stock's usual return |
 | **Radar** | Bulk and block deals, filings, insider trades and results reported to NSE |
 | **News** | Market headlines with an AI reading of their tone |

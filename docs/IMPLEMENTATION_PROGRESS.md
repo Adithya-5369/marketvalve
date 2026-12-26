@@ -124,13 +124,14 @@ The owner reported that the top charts and other parts did not work, and asked f
 ### Done
 
 - **My Day** on the overview, **Why did it move?** on stock pages, an **Events** page, **Portfolio check** and **broker file import**. None of them uses AI credit.
+- **Scanner:** one row per stock with change, volume against usual, RSI, distance from the 52-week high, a plain meaning for each pattern, and coming company dates. It can list every scanned stock, sort the columns, and sums up the whole list. All figures come from the daily bars already loaded (`backend/analytics/stock_facts.py`) and NSE's calendar.
 - Company news is matched by name. It used to look for the symbol, so INFY never matched "Infosys".
 - "Watch again" on a reached price alert gives it a new id, so it can be reported again.
 - The stock page no longer scrolls sideways on phones when a signal is shown.
 
 ### Test status
 
-- Backend: 150 tests passing. Frontend: 0 type errors, 8 importer tests, `npm run build` passes.
+- Backend: 156 tests passing. Frontend: 0 type errors, 8 importer tests, `npm run build` passes.
 - Browser (production build, Firebase emulators, local backend, real NSE and Yahoo data): all new screens on desktop and at 390 px in dark; import, undo and wrong files.
 - Live backend, 2026-12-26: My Day, move reasons, events, portfolio check and ISIN lookup answered with no missing source, including the NSE event calendar and corporate actions.
 

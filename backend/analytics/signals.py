@@ -104,6 +104,22 @@ SIGNALS: list[SignalDef] = [
 ]
 SIGNAL_BY_KEY = {s.key: s for s in SIGNALS}
 
+# What a pattern says in plain words. Descriptions of the past only, so they can
+# be shown when the directional_signals flag is off.
+MEANINGS = {
+    "rsi_oversold": "The price fell quickly over the last few weeks. Some stocks recover after this, others keep falling.",
+    "rsi_overbought": "The price rose quickly over the last few weeks. Some stocks pause after this, others keep rising.",
+    "macd_bull": "The recent trend turned up compared with the weeks before. This often reverses when a price moves sideways.",
+    "macd_bear": "The recent trend turned down compared with the weeks before. This often reverses when a price moves sideways.",
+    "golden_cross": "The average price of the last 20 sessions moved above that of the last 50. "
+                    "It appears late, after part of the rise has already happened.",
+    "death_cross": "The average price of the last 20 sessions moved below that of the last 50. "
+                   "It appears late, after part of the fall has already happened.",
+    "breakout": "The price closed above every price of the previous 20 sessions. Some of these moves go on, others fall back within days.",
+    "breakdown": "The price closed below every price of the previous 20 sessions. Some of these moves go on, others recover within days.",
+    "volume_spike": "More than twice the usual number of shares changed hands. It shows unusual interest, but not in which direction.",
+}
+
 
 def masks(df: pd.DataFrame) -> dict[str, pd.Series]:
     return {s.key: s.mask(df).fillna(False).astype(bool) for s in SIGNALS}
