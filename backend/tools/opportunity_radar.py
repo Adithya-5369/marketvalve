@@ -1,4 +1,3 @@
-import html
 import json
 import logging
 import os
@@ -6,16 +5,13 @@ import re
 import threading
 import traceback
 from datetime import datetime, timedelta
-from email.utils import parsedate_to_datetime
 
-import requests
-from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import tool
 
 from agents import llm_router
-from marketdata import calc, companies, service
+from marketdata import calc, companies, news, service
 from marketdata.providers import nse
 from marketdata.resilience import TTLCache
 
@@ -25,18 +21,8 @@ logger = logging.getLogger(__name__)
 # Headline sentiment is kept on disk so a restart does not spend LLM quota again.
 SENTIMENT_CACHE_FILE = os.path.join(os.path.dirname(__file__), "sentiment_cache.json")
 DISCLOSURE_TTL = 300.0
-NEWS_TTL = 900.0
-NEWS_MAX_AGE_DAYS = 3
 SENTIMENT_BATCH = 15
-
-NEWS_FEEDS = [
-    # --- ET Markets only ---
-    "https://economictimes.indiatimes.com/markets/stocks/rssfeeds/2146842.cms",
-    "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms",
-    "https://economictimes.indiatimes.com/opinion/et-commentary/rssfeeds/897228639.cms",
-]
-
-
+SENTIMENT_LIMIT = 60  # newest headlines that get a tone; older ones are listed without
 
 def _sentiment_invoke(messages):
     # Public headlines only (no user data), so any free provider may answer.
@@ -251,62 +237,6 @@ def fetch_nse_direct_deals(query_upper: str = "") -> str:
 
 
 
-def _parse_pub_date(text: str) -> datetime | None:
-    try:
-        parsed = parsedate_to_datetime(text.strip())
-    except (ValueError, TypeError):
-        return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=calc.IST)
-
-
-def _clean_text(node) -> str:
-    """Feed text without markup or undecodable characters."""
-    if node is None:
-        return ""
-    text = BeautifulSoup(html.unescape(node.text), "html.parser").get_text(" ")
-    return re.sub(r"\s+", " ", text.replace("\ufffd", "'")).strip()
-
-
-def _load_market_news() -> list[dict]:
-    articles: dict[str, dict] = {}
-    links: set[str] = set()  # live blogs come back under a new title with the same link
-    cutoff = calc.now_ist() - timedelta(days=NEWS_MAX_AGE_DAYS)
-    for feed in NEWS_FEEDS:
-        try:
-            res = requests.get(feed, timeout=10, headers={"User-Agent": "Mozilla/5.0"})
-            items = BeautifulSoup(res.content, "xml").find_all("item")[:20]
-        except Exception as e:  # noqa: BLE001 - other feeds may still work
-            logger.info("news feed failed: %s", e)
-            continue
-        for item in items:
-            title = _clean_text(item.find("title"))
-            published = _parse_pub_date(item.find("pubDate").text) if item.find("pubDate") else None
-            link = item.find("link").text.strip() if item.find("link") else ""
-            if not title or link in links or (published and published < cutoff):
-                continue
-            if link:
-                links.add(link)
-            articles.setdefault(title.lower(), {
-                "title": title,
-                "desc": _clean_text(item.find("description"))[:300],
-                "link": link,
-                "date": published.isoformat() if published else "",
-                "source": "ET Markets",
-            })
-    if not articles:
-        raise LookupError("no news available")
-    return sorted(articles.values(), key=lambda a: a["date"], reverse=True)
-
-
-def fetch_market_news() -> list[dict]:
-    """Recent headlines, newest first. Refreshed every 15 minutes."""
-    try:
-        return service.cache.get_or_load("news", _load_market_news, NEWS_TTL, refresh_window=3600.0).value
-    except Exception as e:  # noqa: BLE001
-        logger.info("news unavailable: %s", e)
-        return []
-
-
 _classify_lock = threading.Lock()
 _classify_attempts = TTLCache(max_entries=2048)  # headline -> time of the last attempt
 
@@ -317,10 +247,13 @@ def _classification_due(title: str) -> bool:
 
 
 def _classify(articles: list[dict]) -> None:
-    """Ask the LLM for the sentiment of headlines that have none yet."""
+    """Ask the LLM for the sentiment of headlines that have none yet.
+
+    Headlines of publishers that restrict AI use are never sent.
+    """
     with _classify_lock:
         known = _load_sentiment_cache()
-        todo = [a for a in articles if a["title"][:100] not in known]
+        todo = [a for a in articles if a["ai_ok"] and a["title"][:100] not in known]
         for start in range(0, len(todo), SENTIMENT_BATCH):
             batch = todo[start:start + SENTIMENT_BATCH]
             for result in _analyze_sentiment_batch([a["title"] for a in batch]):
@@ -330,20 +263,19 @@ def _classify(articles: list[dict]) -> None:
         _save_sentiment_cache(known)
 
 
-def news_with_sentiment(query: str = "", limit: int = 40) -> tuple[list[dict], bool]:
+def news_with_sentiment(articles: list[dict], query: str = "") -> tuple[list[dict], bool]:
     """Headlines with any known sentiment, without waiting for the LLM.
 
     Returns (rows, pending). Unclassified headlines have sentiment None and are
     classified in the background. Each headline is tried at most once every ten
     minutes, whichever search asks for it.
     """
-    articles = fetch_market_news()
     if not _is_all(query):
         symbol = query.upper()
         articles = [a for a in articles if companies.names_company(f"{a['title']} {a['desc']}", symbol)]
-    articles = articles[:limit]
     known = _load_sentiment_cache()
-    missing = [a for a in articles if a["title"][:100] not in known]
+    rated = [a for a in articles if a["ai_ok"]][:SENTIMENT_LIMIT]
+    missing = [a for a in rated if a["title"][:100] not in known]
     due = [a for a in missing if _classification_due(a["title"])]
     if due:
         for a in due:
@@ -351,7 +283,7 @@ def news_with_sentiment(query: str = "", limit: int = 40) -> tuple[list[dict], b
         threading.Thread(target=_classify, args=(due,), daemon=True).start()
     rows = []
     for a in articles:
-        r = known.get(a["title"][:100]) or {}
+        r = (known.get(a["title"][:100]) if a["ai_ok"] else None) or {}
         rows.append({**a, "sentiment": r.get("sentiment"), "type": r.get("signal_type"),
                      "confidence": r.get("confidence"), "reason": r.get("reason")})
     return rows, bool(missing) and _classify_lock.locked()
@@ -360,9 +292,10 @@ def news_with_sentiment(query: str = "", limit: int = 40) -> tuple[list[dict], b
 def detect_signals(articles, query_upper, wait: bool = True):
     """Classified headlines, most confident first. wait=False uses known results only."""
     filtered = [a for a in articles
-                if _is_all(query_upper) or query_upper.lower() in f"{a['title']} {a['desc']}".lower()]
+                if a["ai_ok"] and (_is_all(query_upper)
+                                   or query_upper.lower() in f"{a['title']} {a['desc']}".lower())]
     if wait:
-        _classify(filtered)
+        _classify(filtered[:SENTIMENT_LIMIT])
     known = _load_sentiment_cache()
     signals = []
     for art in filtered:
@@ -621,7 +554,7 @@ def opportunity_radar(query: str) -> str:
     """
     Comprehensive investment signal scanner for Indian markets.
     Scans: NSE bulk/block deals, corporate filings, insider/promoter trades,
-    quarterly results, and AI sentiment from ET Markets news.
+    quarterly results, and AI sentiment of news headlines.
     Detects: FII/DII activity, bulk deals, block deals, insider trades,
     corporate announcements, earnings, analyst upgrades/downgrades, breakouts.
     Use for: institutional activity, bulk/block deals, insider trading, filings,
@@ -634,7 +567,7 @@ def opportunity_radar(query: str) -> str:
 
         direct_result = fetch_nse_direct_deals(query_upper)
 
-        articles = fetch_market_news()
+        articles = [a for a in news.latest()[0] if a["ai_ok"]]
         signals  = detect_signals(articles, query_upper if is_specific else "")
 
         filings = fetch_corporate_filings(query_upper)
@@ -681,12 +614,11 @@ def opportunity_radar(query: str) -> str:
                     output += f"  Reason: {reason}\n"
                 if s['desc']:
                     output += f"  {s['desc'][:150]}...\n"
-                source = s.get('source', 'ET Markets')
-                output += f"  Source: {source} | {s['date'][:16]}\n\n"
+                output += f"  Source: {s['source']} | {s['date'][:16]}\n\n"
             
         elif not direct_result and not filings and not insider and not results:
             output += f"No signals found for {query_upper} today.\n"
-            output += f"Scanned {len(articles)} articles from ET Markets.\n"
+            output += f"Scanned {len(articles)} recent headlines.\n"
 
         return output
 

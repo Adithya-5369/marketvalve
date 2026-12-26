@@ -16,6 +16,7 @@ const GAPS: Record<Gap, string> = {
   events: "the event calendar",
   volume: "trading volume",
   indices: "index changes",
+  news: "all news sources",
 }
 
 /** Says which sources did not answer, so "nothing found" is never read as "nothing happened". */

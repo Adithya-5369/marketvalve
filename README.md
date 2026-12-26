@@ -38,7 +38,7 @@ Browser ── Next.js (Vercel) ──┬── Firebase: sign-in, holdings, wat
                               │
                               └── FastAPI (Hugging Face Spaces)
                                     ├── Market data: NSE website, Yahoo Finance, mfapi.in
-                                    ├── News: ET Markets RSS, searched with FAISS
+                                    ├── News: ET Markets, Mint, BusinessLine, SEBI and RBI feeds
                                     └── AI: Sarvam first, then Groq and other free providers
 ```
 
@@ -51,7 +51,7 @@ The AI model never calculates prices or indicators. It calls Python tools for th
 | `price_fetch` | Latest price of a stock or index |
 | `chart_pattern` | Indicators, patterns and past evidence |
 | `opportunity_radar` | Deals, filings, insider trades and results |
-| `news_rag` | Related ET Markets headlines |
+| `news_rag` | Related headlines from Mint, BusinessLine, SEBI and RBI |
 | `mutual_fund_lookup` | Fund NAV and past returns |
 
 **Built with:** Next.js 15, React 19, TypeScript, Tailwind CSS, Lightweight Charts, SWR, FastAPI, LangChain, FAISS, Firebase Auth and Firestore.

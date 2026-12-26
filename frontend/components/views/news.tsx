@@ -20,14 +20,21 @@ export function NewsView({ stock }: { stock?: string }) {
   const [query, setQuery] = useState("")
   const [filter, setFilter] = useState<Filter>("all")
   const { data, error, isLoading, mutate } = useNews(symbol || undefined)
-  const all = data?.items || []
+  const [source, setSource] = useState("all")
+  const sources = data?.sources || []
+  const listed = data?.items || []
+  const all = listed.filter(n => source === "all" || n.source === source)
   const items = all.filter(n => filter === "all" || n.sentiment === filter)
   const count = (s: Filter) => all.filter(n => n.sentiment === s).length
+  const silent = sources.filter(s => !s.ok).map(s => s.name)
+  const unrated = sources.filter(s => !s.ai_ok).map(s => s.name)
 
   return (
     <>
       <PageHeader title="News">
-        {data?.sentiment_enabled ? "Market headlines, with an AI reading of their tone. The tone can be wrong, so read the article." : "Market headlines from Indian business news feeds."}
+        Headlines from {sources.length ? listNames(sources.map(s => s.name)) : "Indian business news feeds"}.
+        {data?.sentiment_enabled && " AI reads their tone and can be wrong, so read the article."}
+        {data?.sentiment_enabled && unrated.length > 0 && ` ${listNames(unrated)} headlines have no tone, because its terms do not allow AI use.`}
       </PageHeader>
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <SymbolInput
@@ -45,6 +52,14 @@ export function NewsView({ stock }: { stock?: string }) {
             {symbol} <X aria-label="Show all news" />
           </Button>
         )}
+        {sources.length > 1 && (
+          <Segmented
+            label="Source"
+            value={source}
+            onChange={setSource}
+            options={[{ value: "all", label: "All sources" }, ...sources.map(s => ({ value: s.name, label: s.name }))]}
+          />
+        )}
         {data?.sentiment_enabled && (
           <Segmented<Filter>
             label="Tone"
@@ -60,6 +75,9 @@ export function NewsView({ stock }: { stock?: string }) {
         )}
         {data?.pending && <p className="text-xs text-muted-foreground">Reading the tone of new headlines…</p>}
       </div>
+      {silent.length > 0 && (
+        <p className="mb-3 text-xs text-warn">{listNames(silent)} did not fully answer, so some headlines may be missing or old.</p>
+      )}
       <Panel flush>
         {isLoading ? (
           <RowsSkeleton rows={10} />
@@ -67,7 +85,7 @@ export function NewsView({ stock }: { stock?: string }) {
           <ErrorState error={error} onRetry={() => mutate()} />
         ) : !items.length ? (
           <EmptyState title={symbol ? `No recent headline names ${symbol}` : "No headlines match"}>
-            {symbol ? "Headlines are matched by company name and symbol." : "Choose another tone to see more."}
+            {symbol ? "Headlines are matched by company name and symbol." : "Choose another source or tone to see more."}
           </EmptyState>
         ) : (
           <ul className="divide-y">
@@ -81,6 +99,8 @@ export function NewsView({ stock }: { stock?: string }) {
     </>
   )
 }
+
+const listNames = (names: string[]) => new Intl.ListFormat("en-IN").format(names)
 
 const TONES = {
   Bullish: { label: "Positive", icon: ArrowUp, className: "text-up" },

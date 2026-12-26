@@ -1,49 +1,31 @@
-from datetime import datetime, timedelta
-from email.utils import parsedate_to_datetime
-import traceback
+import logging
+
 from langchain_core.tools import tool
+
+from marketdata import news
 from rag.vector_store import get_vector_store
+
+logger = logging.getLogger(__name__)
+
 
 @tool
 def news_rag(query: str) -> str:
-    """Searches latest ET Markets news articles relevant to the query."""
+    """Searches the latest Indian business headlines (Mint, BusinessLine, SEBI, RBI) relevant to the query."""
     try:
-        vs = get_vector_store()
-        results = vs.similarity_search(query, k=5)
-        cutoff = datetime.now(tz=datetime.now().astimezone().tzinfo) - timedelta(days=7)
+        results = get_vector_store().similarity_search(query, k=6)
+        silent = [s.name for s in news.SOURCES if s.ai_ok and s.name in news.latest()[1]]
+    except Exception as e:  # noqa: BLE001
+        logger.info("news search failed: %s", type(e).__name__)
+        return "News search is unavailable right now. Do not say that there is no news."
 
-        def is_recent(doc):
-            try:
-                date_str = doc.metadata.get("date", "")
-                if not date_str:
-                    return True
-                parsed = parsedate_to_datetime(date_str)
-                return parsed > cutoff
-            except:
-                return True
-
-        results = [r for r in results if is_recent(r)]
-
-        if not results:
-            return "No relevant recent news found for this query."
-
-        output = "Relevant ET Markets News:\n\n"
-        for i, doc in enumerate(results, 1):
-            output += f"{i}. {doc.metadata.get('title', 'No title')}\n"
-            output += f"   {doc.page_content[:300]}...\n"
-            output += f"   Source: {doc.metadata.get('source')} | {doc.metadata.get('date', '')}\n"
-            output += f"   Link: {doc.metadata.get('link', '')}\n\n"
-
-        # Tell LLM explicitly if no direct match found
-        keywords = query.lower().split()
-        has_direct_match = any(
-            any(kw in doc.metadata.get('title', '').lower() for kw in keywords)
-            for doc in results
-        )
-        if not has_direct_match:
-            output += "Note: No articles directly mentioning this stock were found today. Showing related market news instead."
-
-        return output
-    except Exception as e:
-        traceback.print_exc()
-        return f"Error fetching news: {str(e)}"
+    lines = ["Recent headlines closest to the query:", ""]
+    for i, doc in enumerate(results, 1):
+        m = doc.metadata
+        lines += [f"{i}. {m['title']}", f"   {doc.page_content.partition(chr(10))[2][:300]}",
+                  f"   Source: {m['source']} | {m['date'][:16] or 'no date given'}", f"   Link: {m['link']}", ""]
+    words = query.lower().split()
+    if not any(w in doc.metadata["title"].lower() for doc in results for w in words):
+        lines.append("Note: no headline names this directly. These are related market headlines.")
+    if silent:
+        lines.append(f"Note: {', '.join(silent)} did not answer, so some news may be missing.")
+    return "\n".join(lines)

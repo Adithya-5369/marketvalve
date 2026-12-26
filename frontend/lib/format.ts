@@ -43,6 +43,7 @@ export const directionClass = (v: Maybe) =>
 
 /** "5 min ago", "3 h ago", or a date. Returns "" when the date cannot be read. */
 export function timeAgo(value: string | null | undefined): string {
+  if (value && /^\d{4}-\d{2}-\d{2}$/.test(value)) return formatDay(value) // a day without a time
   const then = value ? new Date(value).getTime() : NaN
   if (!Number.isFinite(then)) return ""
   const minutes = Math.round((Date.now() - then) / 60_000)

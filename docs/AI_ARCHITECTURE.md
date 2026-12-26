@@ -30,7 +30,7 @@
 | `price_fetch` | `marketdata.service` (same cache and contract as `/quote`) | States source, as-of time and freshness |
 | `chart_pattern` | 2-year daily bars, `ta` indicators | Indicators are checked against reference formulas in `tests/test_indicators.py`. Signals on the latest bar come with this stock's historical evidence (`analytics/signals.py`) when `signal_evidence` is on. |
 | `mutual_fund_lookup` | AMFI NAV history (mfapi.in) | Date-based trailing returns. Does not rank or recommend. |
-| `news_rag` | ET RSS headlines in FAISS (MiniLM embeddings) | Index built once at startup (stale: R2) |
+| `news_rag` | Mint, BusinessLine, SEBI and RBI headlines in FAISS (MiniLM embeddings) | Rebuilt about every 30 minutes while in use. ET Markets is left out because its terms forbid AI use (`docs/DATA_SOURCES.md`). |
 | `opportunity_radar` | NSE disclosures | Headline tone goes through the router with `private_context=False` and `free_only=True`, so it never uses Sarvam. It runs in the background: `/news` returns headlines at once and fills in the tone later. |
 
 ## Providers (verified 2026-12-14/15)

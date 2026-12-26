@@ -32,7 +32,8 @@ Still needs your approval: each push, deploying the frontend and backend, deploy
 - [x] Deterministic fast path for price, NAV and index questions (no LLM call).
 - [x] Quota-aware LLM router (Sarvam, then Groq, Cloudflare, OpenRouter, Gemini).
 - [x] Move the radar sentiment step onto the router.
-- [ ] Periodic news index refresh with time-aware retrieval.
+- [x] Periodic news index refresh.
+- [ ] Time-aware news retrieval.
 - [x] Automatic AI summary under the chart, cached per stock.
 - [x] Signed-in chat (`/chat` requires a verified token unless `MV_AUTH_MODE=off`).
 - [ ] Streaming (SSE), stop and regenerate.

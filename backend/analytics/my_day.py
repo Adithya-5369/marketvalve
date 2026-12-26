@@ -10,7 +10,7 @@ import re
 from datetime import date, datetime, timedelta
 
 import features
-from marketdata import calc, companies, disclosures, service
+from marketdata import calc, companies, disclosures, news as headlines, service
 from marketdata.companies import names_company
 from tools import opportunity_radar as radar
 
@@ -78,9 +78,11 @@ def _deals() -> list[tuple[date, dict]]:
     return [(at.date(), d) for at, d in dated if at]
 
 
-def _news() -> list[tuple[datetime, dict]]:
-    dated = ((_parse_iso(a["date"]), a) for a in radar.fetch_market_news())
-    return [(at, a) for at, a in dated if at and not _ROUNDUP.search(a["title"])]
+def _news() -> tuple[list[tuple[datetime, dict]], bool]:
+    """(dated headlines, whether every news source answered)."""
+    articles, missing = headlines.latest()
+    dated = ((_parse_iso(a["date"]), a) for a in articles)
+    return [(at, a) for at, a in dated if at and not _ROUNDUP.search(a["title"])], not missing
 
 
 def _score(item: dict) -> int:
@@ -94,7 +96,8 @@ def build(symbols: list[str], since: datetime | None = None) -> dict:
     quotes = service.get_quotes(symbols) if symbols else {}
     filings, filings_ok = disclosures.recent_filings() if symbols else ([], True)
     events, events_ok = disclosures.company_events() if symbols else ([], True)
-    deals, news = (_deals(), _news()) if symbols else ([], [])
+    deals = _deals() if symbols else []
+    news, news_ok = _news() if symbols else ([], True)
 
     sessions = [q.session_date for q in quotes.values() if q.session_date]
     session = date.fromisoformat(max(sessions)) if sessions else now.date()
@@ -142,7 +145,7 @@ def build(symbols: list[str], since: datetime | None = None) -> dict:
     return {
         "generated_at": now.isoformat(), "from": start.isoformat(), "session_date": session.isoformat() if sessions else None,
         "stocks": stocks, "quiet": quiet, "unpriced": [s for s in symbols if s not in quotes],
-        "gaps": [name for name, ok in (("filings", filings_ok), ("events", events_ok)) if not ok],
+        "gaps": [name for name, ok in (("filings", filings_ok), ("events", events_ok), ("news", news_ok)) if not ok],
     }
 
 
@@ -190,13 +193,14 @@ def why(symbol: str) -> dict:
     start, close = disclosures.session_window(session, previous)
     filings, filings_ok = disclosures.recent_filings()
     events, events_ok = disclosures.company_events()
-    gaps += [g for g, ok in (("filings", filings_ok), ("events", events_ok)) if not ok]
+    news, news_ok = _news()
+    gaps += [g for g, ok in (("filings", filings_ok), ("events", events_ok), ("news", news_ok)) if not ok]
 
     own = [f for f in filings if f["symbol"] == symbol and f["importance"] != "routine"]
     reasons = [_event_item(e) for e in events if e["symbol"] == symbol and e["date"] == session]
     reasons += [_filing_item(f) for f in own if start <= f["at"] <= close]
     reasons += _deal_items([(day, d) for day, d in _deals() if d["symbol"] == symbol and day == session])
-    articles = [(at, a) for at, a in _news() if names_company(a["title"], symbol, name)]
+    articles = [(at, a) for at, a in news if names_company(a["title"], symbol, name)]
     reasons += [_news_item(a) for at, a in articles if start <= at <= close]
     after = [_filing_item(f) for f in own if f["at"] > close] + [_news_item(a) for at, a in articles if at > close]
 

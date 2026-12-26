@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
-from marketdata import service
+from marketdata import news, service
 from marketdata.providers import nse, yahoo
 from marketdata.resilience import TTLCache
 from marketdata.schema import SessionStatus
@@ -183,11 +183,12 @@ def test_chart_indicators_are_complete_on_short_periods(monkeypatch):
     assert r["stats"]["high_52w"] == round(closes[-1], 2)
 
 
-ARTICLE = {"title": "TCS wins order", "desc": "", "link": "", "date": "2026-12-22T10:00:00+05:30", "source": "ET Markets"}
+ARTICLE = {"title": "TCS wins order", "desc": "", "link": "", "date": "2026-12-22T10:00:00+05:30", "source": "Mint",
+           "ai_ok": True}
 
 
 def test_news_returns_headlines_before_they_are_classified(monkeypatch):
-    monkeypatch.setattr(radar, "fetch_market_news", lambda: [ARTICLE])
+    monkeypatch.setattr(news, "latest", lambda: ([ARTICLE], []))
     monkeypatch.setattr(radar, "_load_sentiment_cache", dict)
     monkeypatch.setattr(radar, "_classify", lambda articles: None)
     r = client.get("/news").json()
@@ -205,7 +206,7 @@ def test_each_headline_is_sent_for_classification_once(monkeypatch):
             self.run()
 
     other = {**ARTICLE, "title": "Infosys and TCS results"}
-    monkeypatch.setattr(radar, "fetch_market_news", lambda: [ARTICLE, other])
+    monkeypatch.setattr(news, "latest", lambda: ([ARTICLE, other], []))
     monkeypatch.setattr(radar, "_load_sentiment_cache", dict)
     monkeypatch.setattr(radar, "_classify", lambda articles: sent.extend(a["title"] for a in articles))
     monkeypatch.setattr(radar.threading, "Thread", Now)
@@ -228,14 +229,6 @@ def test_lookups_are_rate_limited_per_caller(monkeypatch, path):
     assert client.get(path).status_code == 429
 
 
-def test_news_lists_a_retitled_live_blog_once(monkeypatch):
-    item = "<item><title>{}</title><link>https://example.com/{}</link></item>"
-    feed = "<rss>" + item.format("Sensex up", "blog") + item.format("Sensex down", "blog") + item.format("Gold", "gold") + "</rss>"
-    monkeypatch.setattr(radar, "NEWS_FEEDS", ["https://example.com/rss"])
-    monkeypatch.setattr(radar.requests, "get", lambda *a, **k: type("R", (), {"content": feed.encode()}))
-    assert [a["title"] for a in radar._load_market_news()] == ["Sensex up", "Gold"]
-
-
 def test_todays_candle_is_incomplete_while_the_market_is_open(monkeypatch):
     today = main.calc.now_ist().replace(hour=0, minute=0, second=0, microsecond=0)
     df = bars(100.0, 101.0)
@@ -247,7 +240,7 @@ def test_todays_candle_is_incomplete_while_the_market_is_open(monkeypatch):
 
 def test_news_hides_sentiment_in_public_mode(monkeypatch):
     monkeypatch.setenv("MV_DEPLOYMENT_MODE", "public")
-    monkeypatch.setattr(radar, "fetch_market_news", lambda: [ARTICLE])
+    monkeypatch.setattr(news, "latest", lambda: ([ARTICLE], []))
     monkeypatch.setattr(radar, "_load_sentiment_cache",
                         lambda: {"TCS wins order": {"sentiment": "Bullish", "confidence": 9, "reason": "order"}})
     r = client.get("/news").json()

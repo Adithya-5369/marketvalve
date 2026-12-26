@@ -9,7 +9,7 @@ Terms checked 2026-12-14 against official pages, listed below. Re-verify before 
 | mfapi.in | MF search, NAV history | Free JSON API, no key | No published terms. Data appears to be AMFI NAVs (inferred). | Unclear | Daily (business days) | Community service; docs mention rate limiting | In use; cached 1 h (NAV) and 6 h (search) |
 | AMFI `NAVAll.txt` | (candidate) official daily NAVs | Public file download | AMFI ToU: personal, non-commercial use. No redistribution or storing a "significant portion". | **Not permitted** without permission | Daily | Official, stable | Candidate replacement for mfapi, subject to permission |
 | BSE website / APIs | (not used) | — | Automated collection barred without written consent. Personal or educational download allowed with acknowledgement. | Not permitted | — | — | Not used |
-| ET Markets RSS | News headlines for RAG and sentiment | Public RSS | No feed-specific terms found (unverified) | Headlines + link likely acceptable; full text is not stored | Minutes | — | In use (headline + summary + link only) |
+| News feeds (ET Markets, Mint, BusinessLine, SEBI, RBI) | Headlines | RSS offered by each publisher | See "News feeds" below | Personal, non-commercial use only for the three newspapers | Minutes; read every 15 minutes | — | In use (headline, short summary and link only) |
 
 Endpoints added on 2026-12-26 (same sources and terms as in the table):
 
@@ -22,6 +22,33 @@ Endpoints added on 2026-12-26 (same sources and terms as in the table):
 
 - The one-line filing summaries are NSE's own text, shortened to whole sentences where possible.
 - Holdings files are supplied by the user and read in the browser. Only ISINs without a symbol are sent to the backend.
+
+## News feeds
+
+Terms read on 2026-12-26. The list and the feed addresses are in `backend/marketdata/news.py`.
+
+| Source | Terms (summary) | AI use in the app |
+|---|---|---|
+| ET Markets | RSS for individuals' personal, non-commercial use, with a direct link to the article and no advertising next to it. The site terms forbid using content for AI without a licence, including automated summaries and answers. | **No.** Shown to people only (`ai_ok=False`): no tone label, not in the assistant's news search. |
+| Mint | RSS for individuals to read headlines for personal, non-commercial use. Content may not be used to train, tune or evaluate AI systems. | Tone label and assistant search; nothing is trained |
+| BusinessLine | RSS (headline, summary, link) for personal and non-commercial use. No AI clause found. | Tone label and assistant search |
+| SEBI | Offers the feed for press releases, circulars and orders. Reproduction must be accurate and name SEBI, and its policy asks for permission by mail. Only press releases and circulars are shown. | Tone label and assistant search |
+| RBI | May be reproduced accurately with acknowledgement. Auction results and routine statistics are left out. | Tone label and assistant search |
+
+- The newspapers' terms cover personal, non-commercial use. A public or paid product needs their permission.
+- Every headline names its source and links to the publisher's own page. Full articles are never fetched.
+- When a feed fails, the app names the source and keeps that feed's last headlines until they are too old.
+
+Checked and not used:
+
+| Source | Reason |
+|---|---|
+| Business Standard | Terms forbid automated collection, caching and any AI use, with no exception for its feeds |
+| CNBC-TV18 | Terms forbid automated extraction, storing and public display without written permission, with no exception for its feeds |
+| The Hindu | Terms forbid automated scraping, caching and use in software development; BusinessLine, from the same group, covers markets |
+| Moneycontrol, Financial Express, PIB | Feeds stopped or empty |
+| NDTV Profit, Business Today | Markets mixed with unrelated news; Business Today's terms could not be read |
+| Investing.com | Mostly foreign stocks; terms could not be read |
 
 **Owner decision (2026-12-14):** restricted sources stay for private use and are turned off for public use. The `restricted_data_sources` flag (on in `MV_DEPLOYMENT_MODE=private`, off in `public`) disables both the NSE website adapter and Yahoo Finance. `MV_ENABLE_NSE_WEBSITE=0` still turns NSE off on its own. With the flag off, quote and history endpoints return explicit `unavailable` results; no data is made up.
 

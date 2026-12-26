@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 import main
 from analytics import my_day, portfolio_check
-from marketdata import calc, disclosures, service
+from marketdata import calc, disclosures, news, service
 from marketdata.calc import IST
 from marketdata.providers import nse, yahoo
 from marketdata.schema import Freshness, Quote, SessionStatus
@@ -43,7 +43,8 @@ def stub(monkeypatch):
     monkeypatch.setattr(service, "market_status", lambda: {
         "status": SessionStatus.CLOSED, "label": "Closed", "trade_date": "24-Dec-2026",
         "message": None, "source": "nse", "verified": True})
-    state = {"filings": [], "events": [], "actions": [], "news": [], "deals": [], "quotes": {}, "calls": []}
+    state = {"filings": [], "events": [], "actions": [], "news": [], "silent_news": [], "deals": [], "quotes": {},
+             "calls": []}
 
     def get_json(path, params=None):
         state["calls"].append((path, params))
@@ -56,7 +57,7 @@ def stub(monkeypatch):
         raise nse.NSEUnavailable("down")
 
     monkeypatch.setattr(nse.client, "get_json", get_json)
-    monkeypatch.setattr(radar, "fetch_market_news", lambda: state["news"])
+    monkeypatch.setattr(news, "latest", lambda: (state["news"], state["silent_news"]))
     monkeypatch.setattr(radar, "fetch_deals", lambda query="": state["deals"])
     monkeypatch.setattr(service, "get_quotes", lambda symbols: {s: q for s, q in state["quotes"].items() if s in symbols})
     monkeypatch.setattr(yahoo, "search_profile", lambda query: None)
@@ -163,6 +164,13 @@ def test_my_day_includes_deals_news_and_near_events(stub):
     assert sorted(i["kind"] for i in s["items"]) == ["deal", "event", "news"]
     deal = next(i for i in s["items"] if i["kind"] == "deal")
     assert "FUND A" in deal["detail"] and "bought" in deal["detail"]
+
+
+def test_a_silent_news_source_is_reported_as_a_gap(stub):
+    stub["quotes"] = {"INFY": quote("INFY", 0.4)}
+    assert day(["INFY"])["gaps"] == []
+    stub["silent_news"] = ["Mint"]
+    assert day(["INFY"])["gaps"] == ["news"]
 
 
 def test_symbol_limits_and_validation():

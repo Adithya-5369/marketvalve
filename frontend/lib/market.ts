@@ -67,7 +67,9 @@ export type NewsItem = {
   type: string | null
   reason: string | null
 }
-export type News = { items: NewsItem[]; pending: boolean; sentiment_enabled: boolean }
+/** ok: the source answered. ai_ok: its terms let an AI model read its headlines. */
+export type NewsSource = { name: string; ok: boolean; ai_ok: boolean }
+export type News = { items: NewsItem[]; pending: boolean; sentiment_enabled: boolean; sources?: NewsSource[] }
 
 export type ChartPeriod = "1d" | "5d" | "1mo" | "3mo" | "6mo" | "1y" | "2y" | "5y"
 type Series = (number | null)[]
@@ -189,7 +191,7 @@ export type StockItem = {
 }
 
 /** Sources that did not answer. Anything listed here may be missing from the result. */
-export type Gap = "filings" | "events" | "volume" | "indices"
+export type Gap = "filings" | "events" | "volume" | "indices" | "news"
 
 export type MyDayStock = {
   symbol: string

@@ -39,7 +39,7 @@ MAX_TOOL_CHARS = 3000
 
 TOOL_SOURCES = {
     "price_fetch": "Exchange quote (source and timestamp stated in the data)",
-    "news_rag": "ET Markets RSS headlines",
+    "news_rag": "Mint, BusinessLine, SEBI and RBI headlines",
     "opportunity_radar": "NSE corporate disclosures and deals",
     "chart_pattern": "Daily price history + technical indicators",
     "mutual_fund_lookup": "AMFI NAVs via mfapi.in",
@@ -66,7 +66,7 @@ Accuracy rules (most important):
 Tools:
 - price_fetch: latest quote for an NSE stock or index.
 - chart_pattern: technical indicators and patterns from daily bars.
-- news_rag: recent ET Markets headlines; call at most once per question.
+- news_rag: recent headlines from Mint, BusinessLine, SEBI and RBI; call at most once per question.
 - opportunity_radar: bulk/block deals, insider trades, filings, results.
 - mutual_fund_lookup: NAV and historical returns of named mutual fund schemes.
 Use several tools in sequence when the question needs it.

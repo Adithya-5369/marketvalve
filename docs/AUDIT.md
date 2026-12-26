@@ -44,7 +44,7 @@ Method: full reading of backend and the frontend data, auth and chat paths. The 
 | P1-4 | `/scan` made up to 200 sequential yfinance calls per request with no caching. On fallback it labelled Nifty 50 results as "NIFTY 200". | **Fixed.** 15-min shared cache, 4-way bounded concurrency, honest scope label. |
 | P1-5 | Scanner "Breakout" fired when price was within 1% of the 20-day high, and the 20-day high included today's bar. | **Fixed.** Now requires a close above the *prior* 20-day high; volume is compared with the prior 20 sessions. |
 | P1-6 | Chat history lived only in localStorage and was wiped on logout. With session persistence, closing a tab logged the user out. | **Fixed.** Firestore persistence and standard local auth persistence. |
-| P1-7 | News FAISS index is built once at startup and never refreshed. A long-running server serves old news, and the "No articles … today" note misleads. | Open (R2) |
+| P1-7 | News FAISS index is built once at startup and never refreshed. A long-running server serves old news, and the "No articles … today" note misleads. | **Fixed.** Rebuilt about every 30 minutes while in use; the note no longer says "today". |
 | P1-8 | `npm ci` fails on a peer-dependency conflict, and there are three competing lockfiles. | Open (R1). Pick one package manager and upgrade `react-day-picker` to v9. |
 | P1-9 | A synthesis step always made a second LLM call and threw away the model's actual answer. | **Fixed.** Second call only when the step budget is exhausted. |
 | P1-10 | Sarvam endpoint `/v1` is "legacy"; `sarvam-30b` and `sarvam-m` are deprecated. | Base URL is now configurable (`SARVAM_BASE_URL`); `/v2` migration is not yet tested. |

@@ -5,7 +5,7 @@ import Link from "next/link"
 import dynamic from "next/dynamic"
 import { cn } from "@/lib/utils"
 import { directionClass, formatCompact, formatMoney, formatNumber, formatPct, formatPrice, formatSigned, formatSignedMoney, timeAgo } from "@/lib/format"
-import { stockHref, useIndexBoard, useIndexHistory, useNews, useNifty50, useQuotes, type IndexRange, type StockRow } from "@/lib/market"
+import { stockHref, useIndexBoard, useIndexHistory, useNews, useNifty50, useQuotes, type IndexRange, type NewsItem, type StockRow } from "@/lib/market"
 import { totalsOf, useValuedFunds, useValuedStocks, useWatchlist } from "@/lib/user-data"
 import { getSafeHref } from "@/lib/safe-links"
 import { Button } from "@/components/ui/button"
@@ -320,9 +320,15 @@ function Sectors() {
   )
 }
 
+/** The newest headlines, with at most three from one source, so that one busy publisher does not fill the list. */
+function mixSources(news: NewsItem[], size: number): NewsItem[] {
+  const used: Record<string, number> = {}
+  return news.filter(n => (used[n.source] = (used[n.source] || 0) + 1) <= 3).slice(0, size)
+}
+
 function Headlines() {
   const { data, error, isLoading, mutate } = useNews()
-  const items = (data?.items || []).slice(0, 8)
+  const items = mixSources(data?.items || [], 8)
   return (
     <Panel title="Headlines" flush aside={<Link href="/market-signals" className="text-primary hover:underline">All news</Link>}>
       {isLoading && !data ? (

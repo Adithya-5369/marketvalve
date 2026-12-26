@@ -26,14 +26,14 @@ from agents import llm_router
 from analytics import my_day, portfolio_check, stock_facts
 from analytics import signals as signals_mod
 from agents.market_agent import run_agent
-from marketdata import calc, companies, disclosures, service
+from marketdata import calc, companies, disclosures, news, service
 from marketdata.resilience import TTLCache
 from marketdata.schema import SessionStatus
 from security.auth import Identity, RateLimiter, identify
 from tools.mutual_funds import analyze_fund_portfolio, get_fund_nav, search_mutual_funds
 from tools.opportunity_radar import (
     detect_signals, fetch_corporate_filings, fetch_deals, fetch_insider_trades, fetch_management_commentary,
-    fetch_market_news, fetch_nse_direct_deals, fetch_quarterly_results, news_with_sentiment,
+    fetch_nse_direct_deals, fetch_quarterly_results, news_with_sentiment,
 )
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
@@ -323,11 +323,13 @@ def get_news(stock: str = "ALL"):
         query = service.normalize_symbol(stock)
     except service.InvalidSymbol:
         raise HTTPException(status_code=400, detail="Invalid NSE symbol")
-    rows, pending = news_with_sentiment("" if query == "ALL" else query)
+    articles, missing = news.latest()
+    rows, pending = news_with_sentiment(articles, "" if query == "ALL" else query)
     labelled = features.enabled("directional_signals")
     if not labelled:
         rows = [{**r, "sentiment": None, "reason": None, "confidence": None} for r in rows]
     return {"items": rows, "pending": pending and labelled, "sentiment_enabled": labelled,
+            "sources": [{"name": s.name, "ok": s.name not in missing, "ai_ok": s.ai_ok} for s in news.SOURCES],
             "disclaimer": features.DISCLAIMER_SHORT}
 
 
@@ -349,8 +351,8 @@ def get_radar(stock: str = "ALL", _: Identity = Depends(_heavy_guard)):
             raise HTTPException(status_code=400, detail="Invalid NSE symbol")
 
     def _load():
-        articles = fetch_market_news()
-        news_with_sentiment(query)  # starts classification if any headline needs it
+        articles, _missing = news.latest()
+        news_with_sentiment(articles, query)  # starts classification if any headline needs it
         signals = detect_signals(articles, query, wait=False)
         return {
             "date": calc.now_ist().strftime("%d %b %Y"),
