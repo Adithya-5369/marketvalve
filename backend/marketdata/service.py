@@ -28,6 +28,9 @@ cache = TTLCache(max_entries=4096)
 # Symbols the last batch had no data for. Kept apart from `cache` so that
 # unknown symbols cannot push real prices out of it.
 no_quote_cache = TTLCache(max_entries=4096)
+# Company lookups are kept for days, so they have their own space too.
+profile_cache = TTLCache(max_entries=4096)
+no_profile_cache = TTLCache(max_entries=4096)
 
 QUOTE_TTL_OPEN = 15.0      # seconds, while the market is open
 QUOTE_TTL_CLOSED = 600.0   # after hours nothing changes
@@ -585,13 +588,37 @@ def search_symbols(query: str, limit: int = 8) -> list[dict]:
 
 
 PROFILE_TTL = 7 * 24 * 3600.0
+UNKNOWN_TTL = 3600.0       # wait before asking again for a company that was not found
+
+
+class _UnknownCompany(LookupError):
+    pass
+
+
+def _find_company(key: str, search) -> dict | None:
+    """`search()`, remembered for days when it finds a company and for an hour when it does not."""
+    missed = no_profile_cache.peek(key)
+    if missed is not None and missed.age() < UNKNOWN_TTL:
+        return None
+
+    def _load() -> dict:
+        found = search()
+        if not found:
+            raise _UnknownCompany(key)
+        return found
+
+    try:
+        return profile_cache.get_or_load(key, _load, PROFILE_TTL).value
+    except _UnknownCompany:
+        no_profile_cache.set(key, True)
+        return None
 
 
 def company_profile(symbol: str) -> dict | None:
     """Name, sector and industry of an NSE share, or None when Yahoo does not know it."""
     sym = normalize_symbol(symbol)
 
-    def _load() -> dict | None:
+    def _search() -> dict | None:
         # Yahoo's search finds nothing for symbols with "&", so those go by name.
         found = yahoo.search_profile((companies.name_of(sym) or sym) if "&" in sym else f"{sym}.NS")
         if not found or found["symbol"] != sym:
@@ -599,12 +626,12 @@ def company_profile(symbol: str) -> dict | None:
         companies.remember(sym, found["name"])
         return found
 
-    return cache.get_or_load(f"profile:{sym}", _load, PROFILE_TTL).value
+    return _find_company(f"profile:{sym}", _search)
 
 
 def symbol_for_isin(isin: str) -> dict | None:
     """The NSE share with this ISIN, or None."""
-    return cache.get_or_load(f"isin:{isin}", lambda: yahoo.search_profile(isin), PROFILE_TTL).value
+    return _find_company(f"isin:{isin}", lambda: yahoo.search_profile(isin))
 
 
 def cache_stats() -> dict:

@@ -614,7 +614,7 @@ def check_portfolio(body: PortfolioCheckRequest, _: Identity = Depends(_heavy_gu
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         prices = {s: df for s, df in zip(quantities, pool.map(_history, quantities)) if df is not None}
-        sectors = dict(zip(quantities, pool.map(_sector, quantities)))
+        sectors = dict(zip(prices, pool.map(_sector, prices)))
     try:
         nifty = service.get_index_history("NIFTY 50", "2y")
     except Exception:  # noqa: BLE001 - the comparison is then left empty
@@ -625,6 +625,15 @@ def check_portfolio(body: PortfolioCheckRequest, _: Identity = Depends(_heavy_gu
 ISIN_RE = re.compile(r"^IN[A-Z0-9]{9}[0-9]$")
 
 
+def _valid_isin(isin: str) -> bool:
+    """Format and check digit (Luhn, with letters written as 10 to 35)."""
+    if not ISIN_RE.match(isin):
+        return False
+    digits = [int(d) for c in isin for d in str(int(c, 36))]
+    doubled = [d * 2 for d in digits[-2::-2]]
+    return (sum(digits[-1::-2]) + sum(d // 10 + d % 10 for d in doubled)) % 10 == 0
+
+
 class IsinRequest(BaseModel):
     isins: list[str] = Field(max_length=100)
 
@@ -632,7 +641,7 @@ class IsinRequest(BaseModel):
 @app.post("/isin")
 def resolve_isins(body: IsinRequest, _: Identity = Depends(_heavy_guard)):
     """NSE symbols for the ISINs in a broker's holdings file. Unknown ones are left out."""
-    wanted = list(dict.fromkeys(i for i in body.isins if ISIN_RE.match(i)))
+    wanted = list(dict.fromkeys(i for i in body.isins if _valid_isin(i)))
     failed = []
 
     def _find(isin):

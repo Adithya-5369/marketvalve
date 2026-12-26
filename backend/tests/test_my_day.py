@@ -35,7 +35,7 @@ def nse_down(path, params=None):
 
 @pytest.fixture(autouse=True)
 def stub(monkeypatch):
-    for c in (service.cache, main._endpoint_cache):
+    for c in (service.cache, service.profile_cache, service.no_profile_cache, main._endpoint_cache):
         c._data.clear()
     for limiter in (main.lookup_limiter, main.heavy_limiter, main.brief_limiter):
         limiter._hits.clear()
@@ -340,3 +340,44 @@ def test_isin_lookup_reports_an_outage(monkeypatch):
 
     monkeypatch.setattr(yahoo, "search_profile", down)
     assert client.post("/isin", json={"isins": ["INE009A01021"]}).status_code == 503
+
+
+def test_isin_with_a_wrong_check_digit_is_not_looked_up(monkeypatch):
+    asked = []
+    monkeypatch.setattr(yahoo, "search_profile", asked.append)
+    assert client.post("/isin", json={"isins": ["INE009A01022", "INE009A01021"]}).json() == {"symbols": {}}
+    assert asked == ["INE009A01021"]
+
+
+def test_unknown_lookups_cannot_push_prices_out_of_the_cache(monkeypatch):
+    calls = []
+    monkeypatch.setattr(yahoo, "search_profile", calls.append)
+    before = set(service.cache._data)
+    for _ in range(2):
+        assert service.symbol_for_isin("INE009A01021") is None
+        assert service.company_profile("MADEUP") is None
+    assert len(calls) == 2  # the second round is answered from memory
+    assert set(service.cache._data) == before
+    assert not service.profile_cache._data
+
+
+def test_a_company_missed_once_is_found_later(monkeypatch):
+    monkeypatch.setattr(yahoo, "search_profile", lambda q: None)
+    assert service.symbol_for_isin("INE009A01021") is None
+    known = {"symbol": "INFY", "name": "Infosys Limited", "sector": None, "industry": None}
+    monkeypatch.setattr(yahoo, "search_profile", lambda q: known)
+    monkeypatch.setattr(service, "UNKNOWN_TTL", 0.0)
+    assert service.symbol_for_isin("INE009A01021") == known
+
+
+def test_portfolio_check_looks_up_sectors_only_for_priced_shares(monkeypatch):
+    def no_history(*a, **k):
+        raise LookupError("no data")
+
+    asked = []
+    monkeypatch.setattr(service, "preload_histories", lambda *a: None)
+    monkeypatch.setattr(service, "get_history", no_history)
+    monkeypatch.setattr(service, "get_index_history", no_history)
+    monkeypatch.setattr(service, "company_profile", asked.append)
+    r = client.post("/portfolio/check", json={"holdings": [{"symbol": "MADEUP", "qty": 1}]})
+    assert r.status_code == 200 and r.json()["positions"] == [] and asked == []
