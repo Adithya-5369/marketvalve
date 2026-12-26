@@ -131,6 +131,85 @@ export type Scan = {
   stale: boolean
 }
 
+/** One thing that happened to a company, with where it was published. */
+export type StockItem = {
+  id: string
+  kind: "filing" | "deal" | "event" | "news"
+  at: string
+  title: string
+  detail: string
+  link: string | null
+  source: string
+  importance: "important" | "normal" | "routine"
+  is_new?: boolean
+}
+
+/** Sources that did not answer. Anything listed here may be missing from the result. */
+export type Gap = "filings" | "events" | "volume" | "indices"
+
+export type MyDayStock = {
+  symbol: string
+  name: string | null
+  change_pct: number | null
+  last_price: number | null
+  freshness: Freshness
+  source: string | null
+  items: StockItem[]
+  more: number
+}
+export type MyDay = {
+  generated_at: string
+  from: string
+  session_date: string | null
+  stocks: MyDayStock[]
+  quiet: string[]
+  unpriced: string[]
+  gaps: Gap[]
+}
+
+type Reference = { name: string; change_pct: number | null; shared: boolean }
+export type WhyMoved = {
+  symbol: string
+  name: string | null
+  change_pct: number | null
+  session_date: string | null
+  freshness: Freshness
+  source: string
+  verdict: "found" | "sector" | "market" | "small_move" | "no_clear_reason" | "incomplete" | "no_change_data"
+  reasons: StockItem[]
+  after_close: StockItem[]
+  upcoming: StockItem[]
+  volume_ratio: number | null
+  market: Reference | null
+  sector: Reference | null
+  gaps: Gap[]
+}
+
+export type CompanyEvent = {
+  id: string
+  symbol: string
+  company: string
+  date: string
+  type: "board_meeting" | "ex_date"
+  kind: "results" | "dividend" | "bonus" | "split" | "buyback" | "rights" | "fund_raising" | "meeting"
+  title: string
+  detail: string
+}
+export type Events = { events: CompanyEvent[]; until: string; source: string; gaps: Gap[] }
+
+export type PortfolioCheck = {
+  positions: { symbol: string; value: number; weight_pct: number; sector: string }[]
+  sectors: { name: string; weight_pct: number; symbols: string[] }[]
+  returns: { period: "1mo" | "3mo" | "6mo" | "1y"; portfolio_pct: number | null; nifty_pct: number | null; difference_pct: number | null; missing: string[] }[]
+  max_drawdown_pct: number | null
+  flags: { key: string; text: string; rule: string }[]
+  unpriced: string[]
+  as_of: string | null
+  value: number | null
+  method: string
+  source: string
+}
+
 const MINUTE = 60_000
 
 /** GET with a shared cache: pages reuse each other's data and show it at once while it refreshes. */
@@ -196,6 +275,46 @@ export const useNews = (symbol?: string) =>
   useApi<News>(`/news${symbol ? `?stock=${encodeURIComponent(symbol)}` : ""}`, {
     refreshInterval: latest => (latest?.pending ? 15_000 : 10 * MINUTE),
   })
+
+const postJson = <T,>(path: string, body: unknown) =>
+  apiJson<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+
+const MY_DAY_SYMBOLS = 300
+
+/** What happened to these stocks. Sent as a POST, so the list never appears in an address or a server log. */
+export function useMyDay(symbols: string[], since: string | null, ready: boolean) {
+  const wanted = Array.from(new Set(symbols)).sort().slice(0, MY_DAY_SYMBOLS)
+  return useSWR<MyDay, Error>(
+    ready && wanted.length ? ["/my-day", wanted.join(","), since] : null,
+    () => postJson<MyDay>("/my-day", { symbols: wanted, since }),
+    { refreshInterval: 10 * MINUTE, revalidateOnFocus: false, keepPreviousData: true, dedupingInterval: MINUTE, errorRetryCount: 2 },
+  )
+}
+
+export const useWhyMoved = (symbol: string) => useApi<WhyMoved>(`/why/${encodeURIComponent(symbol)}`, { dedupingInterval: MINUTE })
+
+export const useEvents = () => useApi<Events>("/events", { dedupingInterval: 10 * MINUTE })
+
+export function usePortfolioCheck(holdings: { symbol: string; qty: number }[]) {
+  const wanted = holdings.filter(h => h.qty > 0).map(({ symbol, qty }) => ({ symbol, qty }))
+  return useSWR<PortfolioCheck, Error>(
+    wanted.length ? ["/portfolio/check", JSON.stringify(wanted)] : null,
+    () => postJson<PortfolioCheck>("/portfolio/check", { holdings: wanted }),
+    { revalidateOnFocus: false, dedupingInterval: 10 * MINUTE, errorRetryCount: 2 },
+  )
+}
+
+const ISINS_PER_REQUEST = 100
+
+/** NSE symbols for the ISINs in a broker's file. An ISIN that NSE does not list is absent. */
+export async function symbolsForIsins(isins: string[]): Promise<Record<string, SymbolMatch>> {
+  const found: Record<string, SymbolMatch> = {}
+  for (let i = 0; i < isins.length; i += ISINS_PER_REQUEST) {
+    const part = await postJson<{ symbols: Record<string, SymbolMatch> }>("/isin", { isins: isins.slice(i, i + ISINS_PER_REQUEST) })
+    Object.assign(found, part.symbols)
+  }
+  return found
+}
 
 export type SymbolMatch = { symbol: string; name: string }
 export const useSymbolSearch = (query: string) =>

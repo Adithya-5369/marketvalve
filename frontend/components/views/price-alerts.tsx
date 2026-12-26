@@ -110,7 +110,8 @@ export function PriceAlertsView({ stock }: { stock?: string }) {
             <AlertList
               alerts={reached}
               onRemove={remove}
-              onRepeat={a => update(all => all.map(x => (x.id === a.id ? { ...x, triggered: false, triggeredAt: undefined } : x)))}
+              // A new id, because the old one is remembered as already reported.
+              onRepeat={a => update(all => all.map(x => (x.id === a.id ? { ...x, id: crypto.randomUUID(), triggered: false, triggeredAt: undefined } : x)))}
             >
               {a => (a.triggeredAt ? `Reached ${timeAgo(a.triggeredAt)}` : "Reached")}
             </AlertList>

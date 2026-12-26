@@ -23,11 +23,13 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Change, EmptyState, FreshnessTag, PageHeader, Panel, RowsSkeleton, Segmented } from "@/components/panel"
+import { ImportHoldings } from "@/components/import-holdings"
+import { PortfolioCheckTab } from "@/components/portfolio-check"
 import { SymbolInput } from "@/components/symbol-input"
 
-type Tab = "stocks" | "funds"
+export type PortfolioTab = "stocks" | "funds" | "check"
 
-export function PortfolioView({ tab }: { tab: Tab }) {
+export function PortfolioView({ tab }: { tab: PortfolioTab }) {
   const router = useRouter()
   const stocks = useValuedStocks()
   const funds = useValuedFunds()
@@ -54,16 +56,19 @@ export function PortfolioView({ tab }: { tab: Tab }) {
         {(count > 0 || !ready) && (
           <Totals totals={totals} today={totalsOf(stocks.rows)} loading={!ready || (totals.value == null && (stocks.pricing || funds.pricing))} />
         )}
-        <Segmented<Tab>
-          label="Holding type"
+        <Segmented<PortfolioTab>
+          label="Portfolio section"
           value={tab}
-          onChange={t => router.replace(t === "funds" ? "/portfolio?tab=funds" : "/portfolio", { scroll: false })}
+          onChange={t => router.replace(t === "stocks" ? "/portfolio" : `/portfolio?tab=${t}`, { scroll: false })}
           options={[
             { value: "stocks", label: `Stocks (${stocks.rows.length})` },
             { value: "funds", label: `Mutual funds (${funds.rows.length})` },
+            { value: "check", label: "Check" },
           ]}
         />
-        {tab === "stocks" ? <StocksTab data={stocks} /> : <FundsTab data={funds} />}
+        {tab === "stocks" && <StocksTab data={stocks} />}
+        {tab === "funds" && <FundsTab data={funds} />}
+        {tab === "check" && <PortfolioCheckTab />}
       </div>
     </>
   )
@@ -120,7 +125,7 @@ function StocksTab({ data }: { data: ReturnType<typeof useValuedStocks> }) {
 
   return (
     <>
-      <Panel title="Add a stock">
+      <Panel title="Add a stock" aside={<ImportHoldings />}>
         <AddForm unit="Quantity" canAdd={!!symbol.trim()} onAdd={add}>
           {id => <SymbolInput id={id} value={symbol} onChange={setSymbol} onSelect={setSymbol} />}
         </AddForm>
@@ -133,7 +138,7 @@ function StocksTab({ data }: { data: ReturnType<typeof useValuedStocks> }) {
         unit="Quantity"
         lastColumn={{ label: "Today", value: r => r.dayChangePct }}
         aside={priced && <FreshnessTag freshness={priced.freshness} />}
-        empty="Add your first stock above. Prices update on their own while the market is open."
+        empty="Add your first stock above, or import the holdings file from your broker. Prices update on their own while the market is open."
         nameOf={r => (
           <Link href={stockHref(r.id)} className="font-medium hover:underline">
             {r.name}

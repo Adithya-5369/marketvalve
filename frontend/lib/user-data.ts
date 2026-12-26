@@ -83,6 +83,16 @@ export const useStockHoldings = () => useUserList("portfolio_stocks", rows => ro
 export const useFundHoldings = () => useUserList("portfolio_mf", rows => rows.map(toFund))
 export const usePriceAlerts = () => useUserList<PriceAlert>("price_alerts")
 
+/** Every stock the user owns or follows. `ready` once both lists are known. */
+export function useOwnSymbols() {
+  const holdings = useStockHoldings()
+  const watchlist = useWatchlist()
+  return {
+    symbols: Array.from(new Set([...holdings.items.map(h => h.symbol), ...watchlist.items])),
+    ready: holdings.ready && watchlist.ready,
+  }
+}
+
 export function useWatchlist() {
   const list = useUserList<string>("watchlist")
   return {

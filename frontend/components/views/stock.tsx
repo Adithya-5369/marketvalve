@@ -16,6 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Change, EmptyState, ErrorState, FreshnessTag, Panel, RowsSkeleton, Segmented } from "@/components/panel"
 import { RangeBar } from "@/components/charts/small"
 import { AISummary } from "@/components/ai-summary"
+import { WhyMovedPanel } from "@/components/why-moved"
 import { SignalsPanel } from "@/components/signals"
 import type { Overlay } from "@/components/charts/price-chart"
 
@@ -121,14 +122,15 @@ function Stock({ symbol }: { symbol: string }) {
       </header>
 
       <ChartPanel symbol={symbol} />
+      <WhyMovedPanel symbol={symbol} />
       {daily && !daily.error && <AISummary symbol={symbol} />}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <SignalsPanel symbol={symbol} />
           <StockNews symbol={symbol} />
         </div>
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <Position symbol={symbol} />
           <Panel title="Key figures">
             <dl className="space-y-2.5 text-sm">

@@ -7,6 +7,7 @@ import dynamic from "next/dynamic"
 import {
   Bell,
   Bot,
+  CalendarDays,
   CandlestickChart,
   Eye,
   LayoutDashboard,
@@ -52,6 +53,7 @@ const MARKET: NavItem[] = [
   { href: "/scanner", label: "Scanner", icon: ScanSearch },
   { href: "/radar", label: "Radar", icon: Radar },
   { href: "/market-signals", label: "News", icon: Newspaper },
+  { href: "/events", label: "Events", icon: CalendarDays },
 ]
 const MINE: NavItem[] = [
   { href: "/portfolio", label: "Portfolio", icon: Wallet },

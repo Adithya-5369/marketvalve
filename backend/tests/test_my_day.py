@@ -1,5 +1,5 @@
 """My Day, move reasons, events and the portfolio check (no network)."""
-from datetime import datetime
+from datetime import date, datetime
 
 import pandas as pd
 import pytest
@@ -134,6 +134,15 @@ def test_my_day_says_when_a_source_is_missing(stub, monkeypatch):
     r = day(["INFY", "TCS"])
     assert r["gaps"] == ["filings", "events"]
     assert r["unpriced"] == ["TCS"]
+
+
+def test_buyer_and_seller_of_one_block_are_one_item():
+    day = date(2026, 12, 24)
+    deal = {"symbol": "INFY", "type": "Block", "client": "FUND A", "side": "BUY", "qty": 1000.0, "price": 50.0}
+    items = my_day._deal_items([(day, deal), (day, {**deal, "client": "FUND B", "side": "SELL"}),
+                                (day, {**deal, "client": "FUND C", "qty": 7.0})])
+    assert [i["detail"] for i in items] == ["FUND A bought and FUND B sold 1,000 shares at ₹50.00.",
+                                            "FUND C bought 7 shares at ₹50.00."]
 
 
 def test_my_day_includes_deals_news_and_near_events(stub):

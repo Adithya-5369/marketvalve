@@ -35,13 +35,22 @@ def _filing_item(f: dict) -> dict:
             "link": f["link"], "source": "NSE", "importance": f["importance"]}
 
 
-def _deal_item(d: dict, day: date) -> dict:
-    side = "bought" if d["side"] == "BUY" else "sold"
-    amount = f"{d['qty']:,.0f} shares" if d.get("qty") else "shares"
-    price = f" at ₹{d['price']:,.2f}" if d.get("price") else ""
-    return {"id": f"deal:{d['symbol']}:{day}:{d['client']}:{d['side']}:{d.get('qty')}", "kind": "deal", "at": day.isoformat(),
-            "title": f"{d['type']} deal", "detail": f"{d['client']} {side} {amount}{price}.", "link": None,
-            "source": "NSE", "importance": "important"}
+def _deal_items(deals: list[tuple[date, dict]]) -> list[dict]:
+    """One item per trade: NSE lists the buyer and the seller of the same block on two lines."""
+    trades: dict[tuple, dict[str, list[str]]] = {}
+    for day, d in deals:
+        sides = trades.setdefault((d["symbol"], day, d["type"], d.get("qty"), d.get("price")), {"BUY": [], "SELL": []})
+        sides[d["side"]].append(str(d["client"]))
+    out = []
+    for (symbol, day, kind, qty, price), sides in trades.items():
+        who = " and ".join(f"{', '.join(dict.fromkeys(names))} {verb}"
+                           for names, verb in ((sides["BUY"], "bought"), (sides["SELL"], "sold")) if names)
+        amount = f"{qty:,.0f} shares" if qty else "shares"
+        at = f" at ₹{price:,.2f}" if price else ""
+        out.append({"id": f"deal:{symbol}:{day}:{kind}:{who}:{qty}", "kind": "deal", "at": day.isoformat(),
+                    "title": f"{kind} deal", "detail": f"{who} {amount}{at}.", "link": None,
+                    "source": "NSE", "importance": "important"})
+    return out
 
 
 def _event_item(e: dict) -> dict:
@@ -100,9 +109,8 @@ def build(symbols: list[str], since: datetime | None = None) -> dict:
     for f in filings:
         if f["symbol"] in wanted and f["at"] >= start and f["importance"] != "routine":
             items[f["symbol"]].append(_filing_item(f))
-    for day, d in deals:
-        if d["symbol"] in wanted and day >= max(start.date(), session):
-            items[d["symbol"]].append(_deal_item(d, day))
+    for s in {d["symbol"] for _, d in deals} & wanted:
+        items[s] += _deal_items([(day, d) for day, d in deals if d["symbol"] == s and day >= max(start.date(), session)])
     for e in events:
         if e["symbol"] in wanted and now.date() <= e["date"] <= soon:
             items[e["symbol"]].append(_event_item(e))
@@ -187,7 +195,7 @@ def why(symbol: str) -> dict:
     own = [f for f in filings if f["symbol"] == symbol and f["importance"] != "routine"]
     reasons = [_event_item(e) for e in events if e["symbol"] == symbol and e["date"] == session]
     reasons += [_filing_item(f) for f in own if start <= f["at"] <= close]
-    reasons += [_deal_item(d, day) for day, d in _deals() if d["symbol"] == symbol and day == session]
+    reasons += _deal_items([(day, d) for day, d in _deals() if d["symbol"] == symbol and day == session])
     articles = [(at, a) for at, a in _news() if names_company(a["title"], symbol, name)]
     reasons += [_news_item(a) for at, a in articles if start <= at <= close]
     after = [_filing_item(f) for f in own if f["at"] > close] + [_news_item(a) for at, a in articles if at > close]

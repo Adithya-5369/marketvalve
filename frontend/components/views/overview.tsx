@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Change, EmptyState, ErrorState, FreshnessTag, Panel, RowsSkeleton, Segmented } from "@/components/panel"
 import { DivergingBars, Sparkline } from "@/components/charts/small"
+import { MyDayPanel } from "@/components/my-day"
 
 const IndexChart = dynamic(() => import("@/components/charts/index-chart"), {
   ssr: false,
@@ -31,6 +32,7 @@ export function Overview() {
     <div className="grid gap-4">
       <h1 className="sr-only">Market overview</h1>
       <IndexStrip selected={index} onSelect={setIndex} />
+      <MyDayPanel />
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <MainChart index={index} />
         <div className="grid content-start gap-4 sm:grid-cols-2 lg:grid-cols-1">
