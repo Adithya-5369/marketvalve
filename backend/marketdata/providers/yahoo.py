@@ -87,6 +87,20 @@ def batch_bars(symbols: list[str], period: str = "5d", interval: str = "1d") -> 
     return out
 
 
+def search_profile(query: str) -> dict | None:
+    """Name, sector and industry of the NSE share that best matches a symbol or ISIN."""
+    import yfinance as yf
+
+    _check_enabled()
+    quotes = breaker.call(lambda: yf.Search(query, max_results=5, news_count=0).quotes)
+    for q in quotes or []:
+        symbol = str(q.get("symbol", ""))
+        if symbol.endswith(".NS") and q.get("quoteType") in ("EQUITY", "ETF"):
+            return {"symbol": symbol[:-3], "name": q.get("longname") or q.get("shortname") or symbol[:-3],
+                    "sector": q.get("sector"), "industry": (q.get("industry") or "").replace("\ufffd", " - ") or None}
+    return None
+
+
 def search_nse_equities(query: str, limit: int = 8) -> list[dict]:
     """Company-name search, limited to NSE-listed shares."""
     import yfinance as yf

@@ -10,20 +10,23 @@ from __future__ import annotations
 import logging
 import math
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from typing import Literal
 
 import pandas as pd
 import ta as ta_lib
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 import features
 from agents import llm_router
+from analytics import my_day, portfolio_check
 from analytics import signals as signals_mod
 from agents.market_agent import run_agent
-from marketdata import calc, service
+from marketdata import calc, disclosures, service
 from marketdata.resilience import TTLCache
 from marketdata.schema import SessionStatus
 from security.auth import Identity, RateLimiter, identify
@@ -54,6 +57,7 @@ chat_daily_limiter = RateLimiter(limit=int(os.getenv("MV_CHAT_PER_DAY", "60")), 
 heavy_limiter = RateLimiter(limit=10, window_seconds=60)
 quote_limiter = RateLimiter(limit=60, window_seconds=60)  # pages poll once a minute
 lookup_limiter = RateLimiter(limit=120, window_seconds=60)  # shared by the single-item lookups
+brief_limiter = RateLimiter(limit=20, window_seconds=60)  # My Day asks for many symbols at once
 _endpoint_cache = TTLCache(max_entries=256)
 
 
@@ -520,6 +524,130 @@ def scan_nse_universe(scope: str = "nifty200", symbols: str = "", _: Identity = 
     except Exception:  # noqa: BLE001
         raise HTTPException(status_code=503, detail="Scanner data source unavailable. Try again later.")
     return _sanitize_floats({**res.value, "cached_age_seconds": int(res.age_seconds), "stale": res.stale})
+
+
+# --------------------------------------------------------------------------
+# My Day, move reasons, events, portfolio check (lookups and rules, no AI)
+# --------------------------------------------------------------------------
+
+def _valid_symbols(symbols: list[str]) -> list[str]:
+    out = []
+    for s in symbols:
+        try:
+            out.append(service.normalize_symbol(s))
+        except service.InvalidSymbol:
+            continue
+    return list(dict.fromkeys(out))
+
+
+class MyDayRequest(BaseModel):
+    symbols: list[str] = Field(max_length=300)
+    since: AwareDatetime | None = None
+
+
+@app.post("/my-day")
+def get_my_day(body: MyDayRequest, request: Request):
+    """Filings, deals, events, headlines and big moves for the caller's own stocks."""
+    brief_limiter.enforce(identify(request).key)
+    return _sanitize_floats(my_day.build(_valid_symbols(body.symbols), body.since))
+
+
+@app.get("/why/{symbol}", dependencies=[Depends(_lookup_guard)])
+def get_why(symbol: str):
+    """What was published around the latest session's move of one stock."""
+    try:
+        sym = service.normalize_symbol(symbol)
+    except service.InvalidSymbol:
+        raise HTTPException(status_code=400, detail="Invalid NSE symbol")
+    try:
+        return _sanitize_floats(my_day.why(sym))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("move reasons unavailable for %s: %s", sym, type(e).__name__)
+        raise HTTPException(status_code=503,
+                            detail="The price is unavailable right now, so the move cannot be explained.")
+
+
+@app.get("/events", dependencies=[Depends(_lookup_guard)])
+def get_events():
+    """Board meetings and ex-dates of every company. The page filters them, so holdings are not sent."""
+    rows, complete = disclosures.company_events()
+    if not rows and not complete:
+        raise HTTPException(status_code=503, detail="NSE's event calendar is unavailable right now.")
+    today = calc.now_ist().date()
+    return {"events": [{**e, "date": e["date"].isoformat()} for e in rows if e["date"] >= today],
+            "until": (today + timedelta(days=disclosures.EVENT_DAYS)).isoformat(), "source": "NSE",
+            "gaps": [] if complete else ["events"]}
+
+
+class HeldStock(BaseModel):
+    symbol: str = Field(max_length=30)
+    qty: float = Field(gt=0, le=1e9)
+
+
+class PortfolioCheckRequest(BaseModel):
+    holdings: list[HeldStock] = Field(max_length=200)
+
+
+@app.post("/portfolio/check")
+def check_portfolio(body: PortfolioCheckRequest, _: Identity = Depends(_heavy_guard)):
+    """Concentration, and how today's quantities would have done next to the Nifty 50."""
+    quantities: dict[str, float] = {}
+    for h in body.holdings:
+        for sym in _valid_symbols([h.symbol]):
+            quantities[sym] = quantities.get(sym, 0) + h.qty
+    try:
+        service.preload_histories(list(quantities), "2y")
+    except Exception:  # noqa: BLE001 - symbols are then loaded one by one
+        logger.info("batch history failed; loading symbols one by one")
+
+    def _history(sym):
+        try:
+            return service.get_history(sym, period="2y")
+        except Exception:  # noqa: BLE001 - reported as unpriced
+            return None
+
+    def _sector(sym):
+        try:
+            return (service.company_profile(sym) or {}).get("sector")
+        except Exception:  # noqa: BLE001 - shown as not classified
+            return None
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        prices = {s: df for s, df in zip(quantities, pool.map(_history, quantities)) if df is not None}
+        sectors = dict(zip(quantities, pool.map(_sector, quantities)))
+    try:
+        nifty = service.get_index_history("NIFTY 50", "2y")
+    except Exception:  # noqa: BLE001 - the comparison is then left empty
+        nifty = None
+    return _sanitize_floats({**portfolio_check.check(quantities, prices, nifty, sectors), "source": "yahoo_finance"})
+
+
+ISIN_RE = re.compile(r"^IN[A-Z0-9]{9}[0-9]$")
+
+
+class IsinRequest(BaseModel):
+    isins: list[str] = Field(max_length=100)
+
+
+@app.post("/isin")
+def resolve_isins(body: IsinRequest, _: Identity = Depends(_heavy_guard)):
+    """NSE symbols for the ISINs in a broker's holdings file. Unknown ones are left out."""
+    wanted = list(dict.fromkeys(i for i in body.isins if ISIN_RE.match(i)))
+    failed = []
+
+    def _find(isin):
+        try:
+            return service.symbol_for_isin(isin)
+        except Exception:  # noqa: BLE001
+            failed.append(isin)
+            return None
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        found = dict(zip(wanted, pool.map(_find, wanted)))
+    if failed:
+        raise HTTPException(status_code=503,
+                            detail="Company lookup is unavailable right now. Try the file again in a few minutes.")
+    return {"symbols": {i: {"symbol": p["symbol"], "name": p["name"]} for i, p in found.items() if p}}
 
 
 # --------------------------------------------------------------------------

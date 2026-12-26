@@ -15,7 +15,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import tool
 
 from agents import llm_router
-from marketdata import calc, service
+from marketdata import calc, companies, service
 from marketdata.providers import nse
 from marketdata.resilience import TTLCache
 
@@ -339,8 +339,8 @@ def news_with_sentiment(query: str = "", limit: int = 40) -> tuple[list[dict], b
     """
     articles = fetch_market_news()
     if not _is_all(query):
-        needle = query.lower()
-        articles = [a for a in articles if needle in f"{a['title']} {a['desc']}".lower()]
+        symbol = query.upper()
+        articles = [a for a in articles if companies.names_company(f"{a['title']} {a['desc']}", symbol)]
     articles = articles[:limit]
     known = _load_sentiment_cache()
     missing = [a for a in articles if a["title"][:100] not in known]

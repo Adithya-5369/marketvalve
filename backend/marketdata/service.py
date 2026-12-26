@@ -16,7 +16,7 @@ from typing import Optional
 
 import pandas as pd
 
-from . import calc
+from . import calc, companies
 from .calc import IST
 from .providers import nse, yahoo
 from .resilience import TTLCache
@@ -354,7 +354,7 @@ HEADLINE_INDICES = {"NIFTY 50": "Nifty 50", "SENSEX": "Sensex", "NIFTY BANK": "N
                     "NIFTY MIDCAP 50": "Nifty Midcap 50", "INDIA VIX": "India VIX"}
 SECTOR_INDICES = {"NIFTY AUTO": "Auto", "NIFTY BANK": "Bank", "NIFTY ENERGY": "Energy", "NIFTY FMCG": "FMCG",
                   "NIFTY IT": "IT", "NIFTY METAL": "Metal", "NIFTY PHARMA": "Pharma", "NIFTY REALTY": "Realty"}
-INDEX_RANGES = {"1d": ("1d", "5m"), "1mo": ("1mo", "1d"), "1y": ("1y", "1d"), "5y": ("5y", "1wk")}
+INDEX_RANGES = {"1d": ("1d", "5m"), "1mo": ("1mo", "1d"), "1y": ("1y", "1d"), "2y": ("2y", "1d"), "5y": ("5y", "1wk")}
 
 
 def _indices_from_yahoo(wanted: dict[str, str]) -> list[IndexQuote]:
@@ -582,6 +582,29 @@ def search_symbols(query: str, limit: int = 8) -> list[dict]:
     for sym, name in hits:
         names.setdefault(sym, name)
     return [{"symbol": s, "name": n} for s, n in list(names.items())[:limit]]
+
+
+PROFILE_TTL = 7 * 24 * 3600.0
+
+
+def company_profile(symbol: str) -> dict | None:
+    """Name, sector and industry of an NSE share, or None when Yahoo does not know it."""
+    sym = normalize_symbol(symbol)
+
+    def _load() -> dict | None:
+        # Yahoo's search finds nothing for symbols with "&", so those go by name.
+        found = yahoo.search_profile((companies.name_of(sym) or sym) if "&" in sym else f"{sym}.NS")
+        if not found or found["symbol"] != sym:
+            return None
+        companies.remember(sym, found["name"])
+        return found
+
+    return cache.get_or_load(f"profile:{sym}", _load, PROFILE_TTL).value
+
+
+def symbol_for_isin(isin: str) -> dict | None:
+    """The NSE share with this ISIN, or None."""
+    return cache.get_or_load(f"isin:{isin}", lambda: yahoo.search_profile(isin), PROFILE_TTL).value
 
 
 def cache_stats() -> dict:
