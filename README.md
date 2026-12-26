@@ -12,15 +12,20 @@ Research platform for the Indian stock market: live and delayed prices, charts, 
 
 | Area | What it does |
 |---|---|
+| **My Day** | The few things that matter today for the stocks you own or follow: filings, results, deals, news and big moves. Quiet stocks are named as quiet |
 | **Overview** | Nifty 50, Sensex, Bank Nifty, Midcap 50 and India VIX, top gainers and losers, sectors and headlines |
 | **Stock pages** | Candlestick and line charts from 1 day to 5 years, moving averages, Bollinger Bands, RSI and key figures for any NSE stock |
+| **Why did it move?** | What was published around a stock's move, next to its sector and the market. Says so when no clear reason is found |
 | **AI summary** | A reading of the chart under every stock, with the evidence for and against |
 | **AI assistant** | Answers questions about stocks, funds, news and your own holdings, and lists its sources |
 | **Scanner** | Finds RSI, MACD, moving-average, volume and breakout patterns in the Nifty 50 or your own stocks |
 | **Signals** | Shows what happened after the same signal in the past, compared with the stock's usual return |
 | **Radar** | Bulk and block deals, filings, insider trades and results reported to NSE |
 | **News** | Market headlines with an AI reading of their tone |
-| **Portfolio** | Stocks and mutual funds with current value and returns, a watchlist, and price alerts while the app is open |
+| **Events** | Results, dividends, board meetings and ex-dates that companies have announced, for your stocks or all of them |
+| **Portfolio** | Stocks and mutual funds with current value and returns, a watchlist, and import of a holdings file from Zerodha, Groww and other brokers |
+| **Portfolio check** | How much sits in one share or sector, and how your shares did next to the Nifty 50 |
+| **Alerts** | Price alerts while the app is open |
 
 Every price shows its source and whether it is live, delayed or end of day.
 
@@ -36,6 +41,8 @@ Browser ── Next.js (Vercel) ──┬── Firebase: sign-in, holdings, wat
                                     ├── News: ET Markets RSS, searched with FAISS
                                     └── AI: Sarvam first, then Groq and other free providers
 ```
+
+My Day, "Why did it move?", events and the portfolio check are lookups and fixed rules. They use no AI.
 
 The AI model never calculates prices or indicators. It calls Python tools for the numbers and explains the results:
 
@@ -113,6 +120,7 @@ python -m pytest -p no:anyio
 ```bash
 cd frontend
 npm run typecheck
+npm test                         # needs Node.js 22.18 or newer
 npm run build
 ```
 
@@ -122,7 +130,7 @@ npm run build
 backend/
   main.py          API routes
   marketdata/      Data providers, cache and freshness labels
-  analytics/       Signals and their past evidence
+  analytics/       Signals and their past evidence, My Day, portfolio check
   agents/          AI assistant and model routing
   tools/, rag/     Tools the assistant can call, news search
   security/        Sign-in checks and rate limits

@@ -9,6 +9,7 @@
 | Input validation | Pydantic limits on chat payloads, symbol regex, MF scheme codes must be digits, chart period is an enum. | `main.py`, `marketdata/service.py`, `tools/mutual_funds.py` |
 | Injection | mfapi query sent as encoded params instead of URL interpolation. Prompt-injection fencing of tool data. Portfolio text sanitised and length-capped. | `tools/mutual_funds.py`, `agents/market_agent.py` |
 | Data isolation | Owner-only Firestore rules with a document shape check. | `firestore.rules` (**not deployed yet**) |
+| Broker files | Read in the browser with size limits; never uploaded. Cell text is shown as plain text. | `frontend/lib/import-holdings.ts` |
 | CORS | Allow-list from `MV_CORS_ORIGINS`; only GET/POST; only the `Authorization` and `Content-Type` headers. | `main.py` |
 | Error hygiene | Internal errors are logged server-side. Clients get generic messages. | `main.py` |
 | XSS | Chat links are rendered through `lib/safe-links.tsx` (earlier code-scanning fixes). | frontend |

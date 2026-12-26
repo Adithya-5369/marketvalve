@@ -41,8 +41,8 @@ Still needs your approval: each push, deploying the frontend and backend, deploy
 
 ## R3 — Research platform (ordered by value and feasibility)
 
-1. **Stock detail workspace.** Done: chart, indicators, incomplete-candle note, signals with evidence, key figures, news. Left: this company's filings and deals on the same page.
-2. **Portfolio intelligence.** Transaction ledger, XIRR (deterministic and tested), allocation, concentration, drawdown, and benchmark comparison against Nifty 50.
+1. **Stock detail workspace.** Done: chart, indicators, incomplete-candle note, signals with evidence, key figures, news, "Why did it move?" with filings, deals and coming dates. Left: older filings on the same page.
+2. **Portfolio intelligence.** Done: broker file import, concentration, sectors, drawdown and comparison with the Nifty 50 for today's quantities. Left: transaction ledger and XIRR, which need purchase dates.
 3. **Mutual fund research.** Fund compare, rolling returns, SIP calculator (clearly hypothetical), direct vs regular.
 4. **Screener.** Technical filters on the cached daily-bar universe. Fundamental filters wait for a licensed fundamentals source.
 5. **Quant lab.** Walk-forward backtests with costs and slippage. Education framing.
@@ -52,7 +52,10 @@ Still needs your approval: each push, deploying the frontend and backend, deploy
 
 - [x] New layout and design tokens for light and dark, with checked contrast and an accessible chart palette.
 - [x] Dense tables, command palette (Ctrl K), phone layouts.
-- [ ] More shortcuts, and alerts that arrive when the app is closed (needs a free push or email service).
+- [x] My Day: a one-minute brief for owned and followed stocks.
+- [ ] Alerts when the app is closed, through Telegram. Written but not published, by the owner's choice.
+- [ ] Briefs in Hindi and Telugu, with audio.
+- [ ] More shortcuts.
 
 ## Product strategy notes
 

@@ -118,3 +118,27 @@ The owner reported that the top charts and other parts did not work, and asked f
 3. Deploy `firestore.rules`.
 4. CI (R1), then filings and deals on the stock page (R3).
 5. Persist router usage counters so restarts don't reset daily budgets.
+
+## Session 5 — 2026-12-26
+
+### Done
+
+- **My Day** on the overview, **Why did it move?** on stock pages, an **Events** page, **Portfolio check** and **broker file import**. None of them uses AI credit.
+- Company news is matched by name. It used to look for the symbol, so INFY never matched "Infosys".
+- "Watch again" on a reached price alert gives it a new id, so it can be reported again.
+- The stock page no longer scrolls sideways on phones when a signal is shown.
+
+### Test status
+
+- Backend: 169 tests passing. Frontend: 0 type errors, 8 importer tests, `npm run build` passes.
+- Browser (production build, Firebase emulators, local backend, real NSE and Yahoo data): all new screens on desktop and at 390 px in dark; import, undo and wrong files.
+
+### Not verified
+
+- The NSE event calendar and corporate actions from the Hugging Face server. They work from a home connection. If NSE refuses them there, the pages say the source is missing.
+- Files downloaded from real Zerodha and Groww accounts. The tests use files built with their column titles.
+
+### Next
+
+1. Upload the backend to the Space first, then publish the site. The new pages need the new endpoints.
+2. Alerts when the app is closed (Telegram) are written but not published, by the owner's choice.

@@ -17,6 +17,7 @@ Educational research platform for Indian markets.
 - Frontend install: `cd frontend && npm ci`. npm is the only package manager.
 - Frontend checks:
   - `npm run typecheck` — must report 0 errors.
+  - `npm test` — the broker file importer (Node.js 22.18 or newer).
   - `npm run build` — also fails on type errors.
 - Frontend without a real Firebase project: run the auth and Firestore emulators and set `NEXT_PUBLIC_FIREBASE_EMULATOR=1` and `NEXT_PUBLIC_FIREBASE_PROJECT_ID=demo-marketvalve`.
 - Firestore rules tests: `npm --prefix tests/firestore install`, then `npm --prefix tests/firestore test`. The emulator needs a recent JDK on `JAVA_HOME`/`PATH` (firebase-tools 15 ran on JDK 23; version 16 needs 25).
@@ -35,6 +36,7 @@ Educational research platform for Indian markets.
   - Market data goes through `marketdata.service`, so it is cached and coalesced.
   - Never add code that evades provider blocking: no UA or IP rotation, no CAPTCHA solving.
   - New data sources must be added to `docs/DATA_SOURCES.md` with their terms.
+- **Missing is not the same as nothing.** My Day, move reasons and events say which source did not answer (`gaps`). Never show "nothing happened" when a source failed, and never claim that a filing or headline caused a move.
 - **User privacy:**
   - User data lives only under `users/{uid}`.
   - Never log holdings or chat content.

@@ -11,6 +11,18 @@ Terms checked 2026-12-14 against official pages, listed below. Re-verify before 
 | BSE website / APIs | (not used) | — | Automated collection barred without written consent. Personal or educational download allowed with acknowledgement. | Not permitted | — | — | Not used |
 | ET Markets RSS | News headlines for RAG and sentiment | Public RSS | No feed-specific terms found (unverified) | Headlines + link likely acceptable; full text is not stored | Minutes | — | In use (headline + summary + link only) |
 
+Endpoints added on 2026-12-26 (same sources and terms as in the table):
+
+| Endpoint | Used for | Requests |
+|---|---|---|
+| NSE `/api/corporate-announcements` with a date range | Filings in My Day and move reasons | One per day of filings for all users: today every 10 minutes, past days every 12 hours |
+| NSE `/api/event-calendar` | Board meetings and results dates | One an hour for all users |
+| NSE `/api/corporates-corporateActions` | Ex-dates | One an hour for all users |
+| Yahoo Finance search | ISIN to symbol for broker files; sector of a company | One per ISIN or company, cached for 7 days |
+
+- The one-line filing summaries are NSE's own text, shortened to whole sentences where possible.
+- Holdings files are supplied by the user and read in the browser. Only ISINs without a symbol are sent to the backend.
+
 **Owner decision (2026-12-14):** restricted sources stay for private use and are turned off for public use. The `restricted_data_sources` flag (on in `MV_DEPLOYMENT_MODE=private`, off in `public`) disables both the NSE website adapter and Yahoo Finance. `MV_ENABLE_NSE_WEBSITE=0` still turns NSE off on its own. With the flag off, quote and history endpoints return explicit `unavailable` results; no data is made up.
 
 **Owner decision (2026-12-25):** NSE and Yahoo Finance are on for the live site, because without them it has no prices. The terms in the table above have not changed: neither source permits public display. Replace them with a licensed source before any commercial use.
