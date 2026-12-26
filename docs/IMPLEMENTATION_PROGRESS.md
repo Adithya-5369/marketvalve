@@ -130,7 +130,7 @@ The owner reported that the top charts and other parts did not work, and asked f
 
 ### Test status
 
-- Backend: 169 tests passing. Frontend: 0 type errors, 8 importer tests, `npm run build` passes.
+- Backend: 146 tests passing. Frontend: 0 type errors, 8 importer tests, `npm run build` passes.
 - Browser (production build, Firebase emulators, local backend, real NSE and Yahoo data): all new screens on desktop and at 390 px in dark; import, undo and wrong files.
 
 ### Not verified
