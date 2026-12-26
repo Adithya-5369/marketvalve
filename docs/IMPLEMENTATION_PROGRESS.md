@@ -132,13 +132,12 @@ The owner reported that the top charts and other parts did not work, and asked f
 
 - Backend: 146 tests passing. Frontend: 0 type errors, 8 importer tests, `npm run build` passes.
 - Browser (production build, Firebase emulators, local backend, real NSE and Yahoo data): all new screens on desktop and at 390 px in dark; import, undo and wrong files.
+- Live backend, 2026-12-26: My Day, move reasons, events, portfolio check and ISIN lookup answered with no missing source, including the NSE event calendar and corporate actions.
 
 ### Not verified
 
-- The NSE event calendar and corporate actions from the Hugging Face server. They work from a home connection. If NSE refuses them there, the pages say the source is missing.
 - Files downloaded from real Zerodha and Groww accounts. The tests use files built with their column titles.
 
 ### Next
 
-1. Upload the backend to the Space first, then publish the site. The new pages need the new endpoints.
-2. Alerts when the app is closed (Telegram) are written but not published, by the owner's choice.
+1. Alerts when the app is closed (Telegram) are written but not published, by the owner's choice.
